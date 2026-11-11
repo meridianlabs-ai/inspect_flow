@@ -37,7 +37,8 @@ def apply_defaults(spec: FlowSpec) -> FlowSpec:
 def _merge_default_into_config(config: _T, defaults: _T) -> _T:
     """Merge default values into config, preserving config's existing values.
 
-    Only updates fields in config that are not set (i.e., are not_given).
+    Only updates fields in config that are not set (i.e., are not_given), except
+    that GenerateConfig values are merged field by field.
     Uses model_copy to preserve non-serializable objects.
     """
     updates: dict[str, Any] = {}
@@ -49,6 +50,10 @@ def _merge_default_into_config(config: _T, defaults: _T) -> _T:
             default_value, NotGiven
         ):
             updates[field_name] = default_value
+        elif isinstance(config_value, GenerateConfig) and isinstance(
+            default_value, GenerateConfig
+        ):
+            updates[field_name] = default_value.merge(config_value)
     if updates:
         return config.model_copy(update=updates)
     return config
