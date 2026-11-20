@@ -1,16 +1,18 @@
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 import yaml
 from botocore.client import BaseClient
 from inspect_ai._util.logger import LogHandlerVar
-from inspect_ai.model import CachePolicy, GenerateConfig
+from inspect_ai.model import CachePolicy, GenerateConfig, ResponseSchema
 from inspect_ai.util import (
     ArchiveSnapshots,
     CheckpointConfig,
+    JSONSchema,
     Manual,
     ResticSnapshots,
     SandboxSnapshotConfig,
@@ -337,6 +339,54 @@ def test_overrides_of_dicts():
     assert config.options and config.options.metadata
     assert config.options.metadata["new_key1"] == {"sub_key": "sub_val"}
     assert config.options.metadata["new_key2"] == "new_val2"
+
+
+@pytest.mark.parametrize(
+    ("override", "path", "expected"),
+    [
+        ('options={"limit": 3}', ["options"], FlowOptions(limit=3)),
+        (
+            'defaults.config={"temperature": 0.5}',
+            ["defaults", "config"],
+            GenerateConfig(temperature=0.5),
+        ),
+        (
+            'tasks=[{"name": "local_eval/noop2"}]',
+            ["tasks"],
+            [FlowTask(name="local_eval/noop2")],
+        ),
+        (
+            'defaults.config.response_schema.json_schema={"type": "string"}',
+            ["defaults", "config", "response_schema", "json_schema"],
+            JSONSchema(type="string"),
+        ),
+        (
+            "defaults.config.response_schema.json_schema.type=string",
+            ["defaults", "config", "response_schema", "json_schema"],
+            JSONSchema(type="string"),
+        ),
+    ],
+    ids=["options", "defaults.config", "tasks", "json_schema", "json_schema.type"],
+)
+def test_overrides_replacing_set_model_fields_are_validated(
+    override: str, path: list[str], expected: Any
+) -> None:
+    config = FlowSpec(
+        options=FlowOptions(limit=5),
+        defaults=FlowDefaults(
+            config=GenerateConfig(
+                max_tokens=100,
+                response_schema=ResponseSchema(
+                    name="r", json_schema=JSONSchema(type="object")
+                ),
+            )
+        ),
+        tasks=["local_eval/noop"],
+    )
+    value: Any = _apply_overrides(config, [override])
+    for key in path:
+        value = getattr(value, key)
+    assert value == expected
 
 
 def test_load_config_args() -> None:

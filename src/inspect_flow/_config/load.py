@@ -8,7 +8,7 @@ from typing import Any, Callable, Sequence, TypeAlias, TypeVar
 import yaml
 from attr import dataclass, field
 from inspect_ai._util.file import absolute_file_path, exists, file, filesystem
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 from pydantic_core import ValidationError
 
 from inspect_flow._config.defaults import apply_defaults
@@ -446,8 +446,23 @@ def _apply_override_to_model(obj: _T, keys: list[str], value: str) -> _T:
         )
         update_value = getattr(override_model, keys[0])
     else:
-        update_value = _update_value(current_value, keys[1:], value)
+        # model_copy does not validate, so validate against the field type here;
+        # otherwise a JSON value replacing a set field (e.g. a dict for a
+        # GenerateConfig) would be stored as is
+        update_value = _validate_field_value(
+            type(obj), keys[0], _update_value(current_value, keys[1:], value)
+        )
     return obj.model_copy(update={keys[0]: update_value})
+
+
+def _validate_field_value(model: type[BaseModel], name: str, value: Any) -> Any:
+    annotation = model.model_fields[name].rebuild_annotation()
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        # a model type carries its own config, and TypeAdapter rejects a config for it
+        return annotation.model_validate(value)
+    return TypeAdapter(
+        annotation, config=ConfigDict(arbitrary_types_allowed=True)
+    ).validate_python(value)
 
 
 def _apply_override_to_dict(
