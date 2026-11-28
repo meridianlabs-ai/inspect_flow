@@ -267,7 +267,7 @@ def configs_matrix(
         config: The config or list of configs to matrix.
         **kwargs: The lists of field values to matrix.
     """
-    config = config or GenerateConfig()
+    config = GenerateConfig() if config is None else config
     return _matrix(config, kwargs, GenerateConfig)
 
 

@@ -115,6 +115,11 @@ def test_config_default():
     assert len(result) == 4
 
 
+def test_config_empty_list() -> None:
+    assert configs_matrix(config=[]) == []
+    assert configs_matrix(config=[], temperature=[0.0, 1.0]) == []
+
+
 def test_with_no_list() -> None:
     result = tasks_with(
         task=FlowTask(name="task1"),
