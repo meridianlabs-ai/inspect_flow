@@ -1196,6 +1196,18 @@ def test_scan_writes_scout_project_file(tmp_path: Path) -> None:
     assert project == {"transcripts": str(tmp_path), "scans": scans_dir}
 
 
+def test_scan_dry_run_does_not_write_scout_project_file(tmp_path: Path) -> None:
+    from inspect_flow._steps.scan import scan
+    from local_eval.my_scanners import keyword_scanner
+
+    log = read_eval_log(_make_log(tmp_path))
+
+    status = scan([log], scanners=[keyword_scanner()], dry_run=True)
+
+    assert status.location == "(dry-run)"
+    assert not (tmp_path / "scout.yaml").exists()
+
+
 def test_scan_writes_scout_project_file_for_bare_scans_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
