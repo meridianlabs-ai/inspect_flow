@@ -33,7 +33,7 @@ from inspect_flow import (
 )
 from inspect_flow._config.write import config_to_yaml
 from inspect_flow._runner.run import _min_inspect_ai_version, run_eval_set
-from inspect_flow._store.store import store_factory
+from inspect_flow._store.store import delete_store, store_factory
 from inspect_flow._types.flow_types import FlowScorer, not_given
 from inspect_flow._util.error import FlowHandledError
 from inspect_flow._util.logging import (
@@ -1782,3 +1782,27 @@ def test_store_write_on_keyboard_interrupt() -> None:
     store = store_factory(store_dir, base_dir=".")
     assert store is not None
     assert len(store.get_logs()) == 1
+
+
+def test_store_write_error_after_successful_eval() -> None:
+    log_dir = init_test_logs()
+    store_dir = init_test_store()
+
+    spec = FlowSpec(
+        log_dir=log_dir,
+        store=FlowStoreConfig(path=store_dir),
+        tasks=[FlowTask(name=task_file + "@noop", model="mockllm/mock-llm")],
+    )
+
+    def eval_set_then_delete_store(*args: Any, **kwargs: Any) -> tuple[bool, Any]:
+        result = eval_set(*args, **kwargs)
+        delete_store(store_dir)
+        return result
+
+    with patch(
+        "inspect_flow._runner.run.eval_set", side_effect=eval_set_then_delete_store
+    ):
+        result = run_eval_set(spec=spec, base_dir=".")
+
+    assert result.success
+    assert [log.status for log in result.logs] == ["success"]
