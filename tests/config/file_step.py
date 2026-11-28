@@ -53,3 +53,20 @@ def file_step_b(
     edits = [TagsEdit(tags_add=list(labels), tags_remove=[])]
     provenance = ProvenanceData(author="test")
     return [edit_eval_log(log, edits, provenance) for log in logs]
+
+
+@step
+def file_step_optional_number(
+    logs: list[EvalLog], count: Optional[int] = None, ratio: float | None = None
+) -> list[EvalLog]:
+    """A step with optional numeric parameters.
+
+    Args:
+        count: An optional integer.
+        ratio: An optional float.
+    """
+    edits = [
+        TagsEdit(tags_add=[f"count={count!r}", f"ratio={ratio!r}"], tags_remove=[])
+    ]
+    provenance = ProvenanceData(author="test")
+    return [edit_eval_log(log, edits, provenance) for log in logs]
