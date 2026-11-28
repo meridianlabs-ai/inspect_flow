@@ -309,6 +309,17 @@ def test_run_step_no_logs(tmp_path: Path) -> None:
         run_step(tag, str(tmp_path), add=["batch"])
 
 
+def test_run_step_no_logs_with_filter(tmp_path: Path) -> None:
+    with pytest.raises(NoLogsError, match="No logs found"):
+        run_step(tag, str(tmp_path), filter=lambda log: True, add=["batch"])
+
+
+def test_run_step_filter_matches_no_logs(tmp_path: Path) -> None:
+    _make_log(tmp_path)
+    with pytest.raises(NoLogsError, match="No logs found"):
+        run_step(tag, str(tmp_path), filter=lambda log: False, add=["batch"])
+
+
 def test_run_step_filter_preserves_in_memory_evallog(tmp_path: Path) -> None:
     """run_step with filter= must pass the original in-memory EvalLog to the step.
 

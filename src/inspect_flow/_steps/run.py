@@ -73,7 +73,7 @@ def run_step(
 
     include_filters = resolve_log_filters(filter)
     exclude_filters = resolve_log_filters(exclude)
-    if include_filters or exclude_filters:
+    if resolved and (include_filters or exclude_filters):
         with console.status("[dim]Filtering...[/dim]"):
             if isinstance(resolved[0], str):
                 log_headers = read_log_headers(cast(list[str], resolved))
