@@ -345,6 +345,9 @@ def _step_to_command(name: str, func: WrappedStepFunction) -> click.Command:
 
 
 def _annotation_to_click_type(annotation: object) -> type:
+    members = [a for a in _union_args(annotation) if a is not type(None)]
+    if len(members) == 1:
+        annotation = members[0]
     if annotation is str or annotation is inspect.Parameter.empty:
         return str
     if annotation is int:

@@ -1091,6 +1091,29 @@ def test_cli_file_step_optional_list_option(tmp_path: Path) -> None:
     assert {"a", "b"} <= set(reloaded.tags or [])
 
 
+def test_cli_file_step_optional_number_options(tmp_path: Path) -> None:
+    """Optional[int] and float | None params receive numbers, not strings."""
+    from click.testing import CliRunner
+    from inspect_flow._cli.step import step_command
+
+    log_path = _make_log(tmp_path)
+    result = CliRunner().invoke(
+        step_command,
+        [
+            FILE_STEP_PATH,
+            "file_step_optional_number",
+            "--count",
+            "2",
+            "--ratio",
+            "0.5",
+            log_path,
+        ],
+    )
+    assert result.exit_code == 0
+    reloaded = read_eval_log(log_path, header_only=True)
+    assert {"count=2", "ratio=0.5"} <= set(reloaded.tags or [])
+
+
 def test_cli_file_step_at_syntax_run(tmp_path: Path) -> None:
     """flow step file.py@step_name PATH runs the step."""
     from click.testing import CliRunner
