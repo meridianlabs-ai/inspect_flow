@@ -21,11 +21,11 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
 
     The returned dict is JSON-compatible and stable: re-dumping a reloaded spec
     reproduces it exactly, i.e.
-    `dump_spec(load_spec_data(dump_spec(spec))) == dump_spec(spec)`. Fields that
-    are unset — or explicitly set to their default value — are omitted, so
-    effective values always survive a round trip but `model_fields_set`
-    membership does not. Explicit `None` is preserved, and Flow's `NotGiven`
-    sentinel never appears. Live values normalize to references (a
+    `dump_spec(load_spec_data(dump_spec(spec))) == dump_spec(spec)`. Unset
+    fields are omitted. Explicitly set fields are kept, even when they equal
+    the default (including explicit `None`), so a reloaded spec still sets them
+    over an included spec. Flow's `NotGiven` sentinel never appears: a field
+    set to it counts as unset. Live values normalize to references (a
     registered callable to its registry name, a registry object such as a tool
     in agent args to its reference dict), so a reloaded spec is wire-equivalent
     to, but not necessarily object-equal to, the original. The runner resolves

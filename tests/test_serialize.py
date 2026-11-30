@@ -74,6 +74,22 @@ def test_dump_never_contains_not_given_sentinel():
     assert "NOT_GIVEN" not in json.dumps(data)
 
 
+def test_dump_omits_fields_set_to_not_given():
+    spec = FlowSpec(log_dir="logs", defaults=not_given)
+    spec = spec.model_copy(update={"store": not_given})
+    spec.includes = not_given
+    assert dump_spec(spec) == {"log_dir": "logs"}
+
+
+def test_dump_preserves_explicit_default():
+    data = dump_spec(
+        FlowSpec(
+            tasks=[FlowTask(name="mod/task", config=GenerateConfig(temperature=None))]
+        )
+    )
+    assert data == {"tasks": [{"name": "mod/task", "config": {"temperature": None}}]}
+
+
 def test_dump_preserves_explicit_none():
     data = dump_spec(FlowSpec(store=None))
     assert data == {"store": None}
