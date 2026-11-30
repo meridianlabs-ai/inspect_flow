@@ -193,7 +193,8 @@ def scan(
     elif len(log_dirs) == 1:
         log_dir = _canonical_path(next(iter(log_dirs)))
         scans = _canonical_path(scans) if scans else path_join(log_dir, "scans")
-        _write_scout_project_file(scans=scans, transcripts=log_dir)
+        if not dry_run:
+            _write_scout_project_file(scans=scans, transcripts=log_dir)
 
     if validation:
         # Deferred: importing inspect_scout._cli pulls in inspect_ai._cli internals
