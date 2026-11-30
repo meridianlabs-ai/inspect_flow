@@ -46,7 +46,7 @@ from inspect_flow._types.flow_types import (
     FlowStoreConfig,
 )
 from inspect_flow._util.console import flow_print, format_prefix, path
-from inspect_flow._util.error import FlowHandledError, NoLogsError
+from inspect_flow._util.error import FlowHandledError
 from inspect_flow._util.list_util import sequence_to_list
 from inspect_flow._util.logging import get_last_log_level, update_log_level
 from inspect_flow._util.module_util import execute_file_and_get_last_result
@@ -275,10 +275,8 @@ def run_eval_set(spec: FlowSpec, base_dir: str, dry_run: bool = False) -> Launch
         # Now that the logs have been created, need to add the log_dir again to ensure all logs are indexed
         try:
             ctx.store.add_run_logs(result.logs)
-        except NoLogsError as e:
-            logger.error(
-                f"No logs found in log directory: {resolved_spec.log_dir}. Cannot add to store. {e}"
-            )
+        except Exception as e:
+            logger.error(f"Could not add logs to store {ctx.store.store_path}: {e}")
 
     return result
 
