@@ -665,6 +665,9 @@ def test_config_model_defaults_merged_by_field(mock_eval_set: MagicMock) -> None
                 tasks=[
                     FlowTask(
                         name=task_file + "@noop",
+                        config=GenerateConfig(
+                            max_connections=5, seed=2, max_tokens=10, top_p=0.9
+                        ),
                         model=FlowModel(
                             name="mockllm/mock-llm",
                             config=GenerateConfig(temperature=1.0),
@@ -687,6 +690,7 @@ def test_config_model_defaults_merged_by_field(mock_eval_set: MagicMock) -> None
         assert config.max_connections == 30
         assert config.seed == 1
         assert config.max_tokens == 50
+    assert tasks_arg[0].config.top_p == 0.9
 
 
 def test_task_defaults(mock_eval_set: MagicMock) -> None:
