@@ -144,7 +144,7 @@ def test_exclude_newer_package_entries() -> None:
 def test_dependabot_cooldown_matches_pyproject() -> None:
     dependabot = dependabot_uv()
     assert dependabot["cooldown"]["default-days"] == 7
-    # inspect-update.yml bumps inspect-ai.
+    # `inspect-update` PRs bump inspect-ai.
     assert dependabot["ignore"] == [{"dependency-name": "inspect-ai"}]
     # Dependabot's cooldown counts whole days, so it leaves uv's short or no
     # cooldown to uv.
