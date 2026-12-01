@@ -214,7 +214,7 @@ def test_env_inproc(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_s3(mock_s3: BaseClient, mock_venv_subprocess: MockVenvSubprocess) -> None:
-    log_dir = "s3://my-bucket/flow-logs"
+    log_dir = "s3://test-bucket/flow-logs"
     with patch("inspect_flow._launcher.venv._create_venv") as mock_create_venv:
         launch(
             spec=FlowSpec(
