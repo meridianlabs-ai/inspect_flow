@@ -12,6 +12,7 @@ from inspect_flow._types.flow_types import FlowSpec, FlowTask
 from inspect_flow._util.not_given import is_set
 from inspect_flow._util.pydantic_util import (
     MODEL_DUMP_ARGS,
+    lost_model_settings,
     serialize_fallback,
     serializes_to_registry_dict,
     survives_round_trip,
@@ -20,6 +21,7 @@ from inspect_flow._util.pydantic_util import (
 _PREAMBLE = "cannot be serialized and recreated in another process."
 _TASK_MESSAGE = f"An already-instantiated Task object {_PREAMBLE} Fix: use FlowTask with a registry or file task name."
 _MODEL_MESSAGE = f"An already-instantiated Model object {_PREAMBLE} Fix: use FlowModel or a model name string."
+_MODEL_SETTINGS_MESSAGE = "This Model would be recreated in another process without all of its {}: inspect_ai leaves credentials and aws_* args out of a serialized Model. Fix: pass a model name string, with those settings supplied through the environment."
 _SCORER_MESSAGE = f"An already-instantiated Scorer object {_PREAMBLE} Fix: use FlowScorer or a scorer name string."
 _AGENT_MESSAGE = f"An already-instantiated Agent object {_PREAMBLE} Fix: use FlowAgent or an agent name string."
 _SOLVER_MESSAGE = f"An already-instantiated Solver object {_PREAMBLE} Fix: use FlowSolver or a solver name string."
@@ -265,7 +267,7 @@ def _children(value: Any) -> list[tuple[str, Any]]:
     return []
 
 
-def _message(value: Any) -> str:
+def _message(value: Any, reinflated: bool) -> str:
     # The registry's own type is the discriminator: Scorer/Solver/Agent are
     # runtime-checkable Protocols that any callable satisfies structurally, so
     # isinstance would label a lambda a Scorer.
@@ -274,7 +276,12 @@ def _message(value: Any) -> str:
     if isinstance(value, Task):
         return _TASK_MESSAGE
     if isinstance(value, Model):
-        return _MODEL_MESSAGE
+        # Only in a re-inflated field: elsewhere no Model survives, and the fix
+        # is a FlowModel, which carries these settings.
+        lost = lost_model_settings(value) if reinflated else []
+        return (
+            _MODEL_SETTINGS_MESSAGE.format(", ".join(lost)) if lost else _MODEL_MESSAGE
+        )
     if callable(value):
         return _CALLABLE_MESSAGE
     return _VALUE_MESSAGE
@@ -323,7 +330,7 @@ def _walk(
         # the values that failed to serialize -- which a container can be even
         # when every child of it is portable (a `range`, a `memoryview`, a
         # custom Sequence or Mapping).
-        violations.append(SpecViolation(path.lstrip("."), _message(value)))
+        violations.append(SpecViolation(path.lstrip("."), _message(value, reinflated)))
         return
     before = len(violations)
     # Only a field of one of flow's own types earns an excuse below, since it is
@@ -363,4 +370,4 @@ def _walk(
         # of the membership test. Deliberately limited to a refusal:
         # generalizing it rejects working specs -- see "Rejected alternatives" in
         # design/portable_spec_validation.md.
-        violations.append(SpecViolation(path.lstrip("."), _message(value)))
+        violations.append(SpecViolation(path.lstrip("."), _message(value, reinflated)))

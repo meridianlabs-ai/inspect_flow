@@ -1,7 +1,9 @@
 from collections.abc import Callable
 from typing import Any
 
+from inspect_ai._util.json import jsonable_python
 from inspect_ai._util.registry import is_registry_object, registry_info, registry_value
+from inspect_ai.model import Model
 from pydantic import BaseModel
 
 
@@ -28,12 +30,30 @@ def is_nameable_callable(value: Any) -> bool:
 
 
 def serializes_to_registry_dict(obj: Any) -> bool:
-    """Whether an object serializes to a registry dict.
+    """Whether an object serializes to a registry dict that recreates it.
 
     Such a dict only becomes the object again where the loader passes it
-    through `registry_kwargs`; elsewhere it reloads as a plain dict.
+    through `registry_kwargs`; elsewhere it reloads as a plain dict. A Model
+    that would come back without some of its settings does not count.
     """
-    return isinstance(registry_value(obj), dict)
+    return isinstance(registry_value(obj), dict) and not (
+        isinstance(obj, Model) and lost_model_settings(obj)
+    )
+
+
+def lost_model_settings(model: Model) -> list[str]:
+    """The settings of a Model that its serialized form does not carry intact.
+
+    A Model serializes to the form eval logs record, which inspect_ai keeps
+    credentials and `aws_*` args out of.
+    """
+    value = registry_value(model)
+    settings = {
+        "model_args": model.model_args,
+        "base_url": model.api.base_url,
+        "config": jsonable_python(model.config),
+    }
+    return [name for name, setting in settings.items() if value[name] != setting]
 
 
 def survives_round_trip(obj: Any) -> bool:

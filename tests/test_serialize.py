@@ -16,6 +16,7 @@ from inspect_flow.api import dump_spec, load_spec, load_spec_data
 from pydantic import ValidationError
 
 from tests.local_eval.src.local_eval.noop import noop, sleep_for_solver
+from tests.test_helpers.model_helpers import requires_model_redaction
 
 
 def test_round_trip_preserves_spec():
@@ -210,6 +211,21 @@ def test_dump_encodes_registry_object_in_args():
 def test_dump_rejects_live_model():
     spec = FlowSpec(tasks=[FlowTask(name="mod/task", model=get_model("mockllm/m"))])
     with pytest.raises(ValueError, match="Model"):
+        dump_spec(spec)
+
+
+def test_dump_encodes_live_model_in_args():
+    model = get_model("mockllm/m", config=GenerateConfig(temperature=0.5))
+    spec = FlowSpec(tasks=[FlowTask(name="mod/task", args={"grader": model})])
+    data = dump_spec(spec)
+    assert data["tasks"][0]["args"]["grader"]["config"] == {"temperature": 0.5}
+
+
+@requires_model_redaction
+def test_dump_rejects_live_model_that_loses_settings():
+    model = get_model("mockllm/m", auth_token="s3cret")
+    spec = FlowSpec(tasks=[FlowTask(name="mod/task", args={"grader": model})])
+    with pytest.raises(ValueError, match="Model object cannot be represented"):
         dump_spec(spec)
 
 

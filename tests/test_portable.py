@@ -10,9 +10,10 @@ import pytest
 import yaml
 from inspect_ai import ScannerConfig, Task
 from inspect_ai._util.error import PrerequisiteError
+from inspect_ai._util.registry import registry_kwargs
 from inspect_ai.dataset import Sample
 from inspect_ai.log import EvalLog, EvalSpec
-from inspect_ai.model import GenerateConfig, get_model
+from inspect_ai.model import GenerateConfig, Model, get_model
 from inspect_ai.scorer import SampleScore
 from inspect_ai.util import EarlyStop, EarlyStopping
 from inspect_flow import (
@@ -43,6 +44,7 @@ from local_eval.tools import add
 from pydantic import BaseModel, Field, JsonValue, ValidationError
 
 from tests.config.inspect_objects_flow import a_agent, a_scorer, a_solver, a_task
+from tests.test_helpers.model_helpers import requires_model_redaction
 
 
 def _paths(spec: FlowSpec) -> list[str]:
@@ -364,6 +366,88 @@ def test_registry_object_in_reinflated_args_passes() -> None:
     ]
     for spec in cases:
         validate_portable_spec(spec)
+
+
+def _in_reinflated_fields(model: Model) -> dict[str, FlowSpec]:
+    tasks = {
+        "tasks[0].args['grader']": FlowTask(name="t", args={"grader": model}),
+        "tasks[0].model.model_args['m']": FlowTask(
+            name="t", model=FlowModel(name="m", model_args={"m": model})
+        ),
+        "tasks[0].extra_args.solver['m']": FlowTask(
+            name="t", extra_args=FlowExtraArgs(solver={"m": model})
+        ),
+    }
+    return {path: FlowSpec(tasks=[task]) for path, task in tasks.items()}
+
+
+def test_live_model_that_serializes_unchanged_passes() -> None:
+    # registry_kwargs rebuilds a Model from its serialized form, so a Model
+    # whose settings are all in that form reaches the child as it was.
+    model = get_model(
+        "mockllm/model",
+        config=GenerateConfig(temperature=0.5, extra_headers={"X-Trace": "1"}),
+        base_url="http://localhost:8000/v1",
+        device="cpu",
+    )
+    specs = _in_reinflated_fields(model)
+    for spec in specs.values():
+        validate_portable_spec(spec)
+    args = _task_attr("args")(_reload(specs["tasks[0].args['grader']"]))
+    assert isinstance(args, Mapping)
+    rebuilt = registry_kwargs(**args)["grader"]
+    assert isinstance(rebuilt, Model)
+    assert rebuilt.model_args == model.model_args
+    assert rebuilt.api.base_url == model.api.base_url
+    assert rebuilt.config == model.config
+
+
+@requires_model_redaction
+@pytest.mark.parametrize(
+    ("model", "lost"),
+    [
+        (get_model("mockllm/model", auth_token="s3cret"), "model_args"),
+        (get_model("mockllm/model", aws_region="us-east-1"), "model_args"),
+        (
+            get_model(
+                "mockllm/model",
+                config=GenerateConfig(extra_headers={"Authorization": "s3cret"}),
+            ),
+            "config",
+        ),
+        (
+            get_model("mockllm/model", base_url="https://user:s3cret@host.example/v1"),
+            "base_url",
+        ),
+    ],
+    ids=["credential arg", "aws arg", "credential header", "base url password"],
+)
+def test_live_model_that_loses_settings_is_rejected(model: Model, lost: str) -> None:
+    # inspect_ai keeps credentials and aws_* args out of a Model's serialized
+    # form, so the child would build the Model without them: it would refuse
+    # its first request, or quietly take its AWS settings from the environment.
+    for path, spec in _in_reinflated_fields(model).items():
+        assert _paths(spec) == [path]
+        assert f"without all of its {lost}:" in _first_message(spec)
+        assert "s3cret" not in _first_message(spec)
+
+
+def test_flow_model_credentials_ship_unchanged() -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="t",
+                model=FlowModel(
+                    name="mockllm/model",
+                    model_args={"auth_token": "s3cret", "aws_region": "us-east-1"},
+                    config=GenerateConfig(extra_headers={"Authorization": "s3cret"}),
+                    base_url="https://user:s3cret@host.example/v1",
+                ),
+            )
+        ]
+    )
+    validate_portable_spec(spec)
+    assert _task_attr("model")(_reload(spec)) == _task_attr("model")(spec)
 
 
 def test_early_stopping_rejected_even_when_natively_serializable() -> None:

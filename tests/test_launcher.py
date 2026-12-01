@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import Literal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -9,6 +10,7 @@ from botocore.client import BaseClient
 from click.testing import CliRunner
 from inspect_ai import Task
 from inspect_ai._util.error import PrerequisiteError
+from inspect_ai.model import get_model
 from inspect_flow import FlowSpec
 from inspect_flow._api.api import init, load_spec, run
 from inspect_flow._config.load import ConfigOptions, int_load_spec
@@ -18,13 +20,20 @@ from inspect_flow._launcher.launch import launch
 from inspect_flow._launcher.venv import _create_venv
 from inspect_flow._runner.cli import runner
 from inspect_flow._runner.run import LaunchResult
-from inspect_flow._types.flow_types import FlowOptions, FlowTask
+from inspect_flow._types.flow_types import (
+    FlowExtraArgs,
+    FlowModel,
+    FlowOptions,
+    FlowTask,
+)
 from inspect_flow._util.constants import DEFAULT_LOG_LEVEL
 from inspect_flow._util.subprocess_util import RUN_RESULT_FILE_ENV, read_run_result
 from inspect_flow.api import SpecNotPortableError
 from rich.console import Console
 
 from tests.conftest import MockVenvSubprocess, mock_call_arg
+from tests.test_helpers.log_helpers import init_test_logs
+from tests.test_helpers.model_helpers import requires_model_redaction
 
 CREATE_VENV_RUN_CALLS = 4
 
@@ -374,6 +383,43 @@ def test_venv_not_portable_error() -> None:
         launch(spec=spec, base_dir=".")
     assert "already-instantiated Task object" in str(e.value)
     assert "'inproc' execution type" in str(e.value)
+
+
+def _spec_with_live_models(execution_type: Literal["inproc", "venv"]) -> FlowSpec:
+    live = get_model("mockllm/model", auth_token="s3cret")
+    return FlowSpec(
+        execution_type=execution_type,
+        log_dir=init_test_logs(),
+        tasks=[
+            FlowTask(
+                name="local_eval/task_with_grader",
+                args={"grader": live},
+                model=FlowModel(name="mockllm/model", model_args={"fallback": live}),
+                extra_args=FlowExtraArgs(solver={"judge": live}),
+            )
+        ],
+    )
+
+
+@requires_model_redaction
+def test_venv_refuses_live_model_that_loses_settings() -> None:
+    # The child would rebuild each Model without its credential and fail at its
+    # first request, part way through the run.
+    with pytest.raises(SpecNotPortableError) as e:
+        launch(spec=_spec_with_live_models("venv"), base_dir=".")
+    for path in (
+        "tasks[0].args['grader']",
+        "tasks[0].model.model_args['fallback']",
+        "tasks[0].extra_args.solver['judge']",
+    ):
+        assert f"- {path}: This Model would be recreated" in str(e.value)
+    assert "'inproc' execution type" in str(e.value)
+
+
+def test_inproc_runs_live_model_that_venv_refuses() -> None:
+    result = launch(spec=_spec_with_live_models("inproc"), base_dir=".")
+    assert result.success
+    assert [log.status for log in result.logs] == ["success"]
 
 
 def test_relative_scanner_path(mock_venv_subprocess: MockVenvSubprocess) -> None:

@@ -64,6 +64,20 @@ def task_with_model_roles() -> Task:
 
 
 @solver
+def ask_model(model: Model):
+    async def solve(state: TaskState, generate: Generate):
+        state.output = await model.generate(state.messages)
+        return state
+
+    return solve
+
+
+@task
+def task_with_grader(grader: Model) -> Task:
+    return Task(solver=ask_model(grader))
+
+
+@solver
 def sleep_for_solver(seconds: int):
     async def solve(state: TaskState, generate: Generate):
         await anyio.sleep(seconds)
