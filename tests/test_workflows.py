@@ -30,18 +30,14 @@ before the opt-in), are left to land. The "Open the maintainer's draft PR"
 step pushes that branch with a placeholder note and none of the agent's
 objects, and a re-run adopts the branch and PR it made.
 
-The direct `land` caller and the dev-agent and @auto stubs opt in to land's
-tier 2 (meridianlabs-ai/agents design/executed-paths-residual.md → Land:
-tier-2 opt-in), which Build allows by running every job that runs the
-checkout read-only, and by checking uv.lock's package sources first.
+The direct `land` caller opts in to land's tier 2 (meridianlabs-ai/agents
+design/executed-paths-residual.md → Land: tier-2 opt-in), which Build allows
+by running every job that runs the checkout read-only, and by checking
+uv.lock's package sources first.
 
 The scheduled agent workflow has land open its PRs as drafts assigned to
 ransomr (agents#175's `pr-draft` and `pr-assignees`), and none carries the
 `auto` label (#859 sat labelled `auto`, never reviewed).
-
-Every call of the agents repo's reusable workflows sets the `provision` recipe
-the agent user runs in place of claude-setup, with claude-setup's Python
-(meridianlabs-ai/agents design/executed-paths-residual.md).
 """
 
 import json
@@ -531,81 +527,22 @@ def test_agent_jobs_only_read_the_actions_cache() -> None:
     }
     assert agent_jobs == {
         ("inspect-update.yml", "agent"): "read",
-        ("claude.yml", "claude"): "read",
-        ("claude.yml", "claude-auto"): "read",
-        ("claude-auto.yml", "ci-fix"): "read",
-        ("claude-auto.yml", "review-fix"): "read",
-        ("claude-review.yml", "review"): "read",
     }
 
 
-def test_agent_stubs_provision_like_claude_setup() -> None:
+def test_claude_setup_installs_the_lock_without_cache() -> None:
     claude_setup = yaml.safe_load(
         (WORKFLOWS.parent / "actions/claude-setup/action.yaml").read_text()
     )
-    python = claude_setup["runs"]["steps"][0]["with"]["python-version"]
     # The agent jobs that run claude-setup hold id-token: install exactly
     # uv.lock and restore no Actions cache.
     install = claude_setup["runs"]["steps"][0]["with"]
     assert (install["versions"], install["actions-cache"]) == ("locked", "none")
-    recipe = f"uv sync --frozen --python {python}\n"
-    stub_calls = {
-        (path.name, name): job.get("with", {}).get("provision")
-        for path in WORKFLOWS.glob("*.yml")
-        for name, job in yaml.safe_load(path.read_text())["jobs"].items()
-        if job.get("uses", "").startswith("meridianlabs-ai/agents/.github/workflows/")
-    }
-    assert stub_calls == {
-        ("claude.yml", "claude"): recipe,
-        ("claude.yml", "claude-auto"): recipe,
-        ("claude-auto.yml", "ci-fix"): recipe,
-        ("claude-auto.yml", "review-fix"): recipe,
-        ("claude-review.yml", "review"): recipe,
-    }
-
-
-def test_agent_stubs_pass_no_openai_key() -> None:
-    """The reusable workflows' codex jobs authenticate to OpenAI with workload
-    identity federation, so the stubs send them only the Marvin app secrets."""
-    marvin = {
-        "MARVIN_APP_CLIENT_ID": "${{ secrets.MARVIN_APP_CLIENT_ID }}",
-        "MARVIN_APP_PRIVATE_KEY": "${{ secrets.MARVIN_APP_PRIVATE_KEY }}",
-    }
-    stub_secrets = {
-        (path.name, name): job.get("secrets")
-        for path in WORKFLOWS.glob("*.yml")
-        for name, job in yaml.safe_load(path.read_text())["jobs"].items()
-        if job.get("uses", "").startswith("meridianlabs-ai/agents/.github/workflows/")
-    }
-    assert stub_secrets == {
-        ("claude.yml", "claude"): marvin,
-        ("claude.yml", "claude-auto"): marvin,
-        ("claude-auto.yml", "ci-fix"): marvin,
-        ("claude-auto.yml", "review-fix"): marvin,
-        ("claude-review.yml", "review"): marvin,
-    }
 
 
 def test_landing_workflows_opt_in_to_build_config() -> None:
     """Every land job that pushes agent commits here lands build and dependency
-    configuration (the tier-2 opt-in); the reviewer's land job pushes no bundle
-    and takes no such input."""
-    stub_calls = {
-        (path.name, name): (
-            job["uses"].split("/")[-1],
-            job.get("with", {}).get("allow_build_config"),
-        )
-        for path in WORKFLOWS.glob("*.yml")
-        for name, job in yaml.safe_load(path.read_text())["jobs"].items()
-        if job.get("uses", "").startswith("meridianlabs-ai/agents/.github/workflows/")
-    }
-    assert stub_calls == {
-        ("claude.yml", "claude"): ("claude.yml@main", True),
-        ("claude.yml", "claude-auto"): ("claude.yml@main", True),
-        ("claude-auto.yml", "ci-fix"): ("claude-auto.yml@main", True),
-        ("claude-auto.yml", "review-fix"): ("claude-auto-review.yml@main", True),
-        ("claude-review.yml", "review"): ("claude-review.yml@main", None),
-    }
+    configuration (the tier-2 opt-in)."""
     land_steps = {
         (path.name, name): step["with"].get("allow-build-config")
         for path in WORKFLOWS.glob("*.yml")
