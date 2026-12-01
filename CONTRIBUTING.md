@@ -41,8 +41,8 @@ repeat it.
 For this repository:
 
 - Inspect Flow uses only released inspect_ai: `inspect-ai` comes from PyPI.
-  Dependabot ignores it, and `.github/workflows/inspect-update.yml` updates it
-  each week.
+  Dependabot ignores it. `inspect-update` PRs update it and advance
+  `inspect-reconciled-version` in `pyproject.toml`.
 - In `[tool.uv.exclude-newer-package]` in `pyproject.toml`, Inspect packages
   (`inspect-ai`, `inspect-scout`) have no uv cooldown (`false`), and model
   provider SDKs stay at 6 hours.
