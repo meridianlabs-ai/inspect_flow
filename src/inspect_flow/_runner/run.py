@@ -49,6 +49,7 @@ from inspect_flow._util.console import flow_print, format_prefix, path
 from inspect_flow._util.error import FlowHandledError
 from inspect_flow._util.list_util import sequence_to_list
 from inspect_flow._util.logging import get_last_log_level, update_log_level
+from inspect_flow._util.logs import is_handle_fed
 from inspect_flow._util.module_util import execute_file_and_get_last_result
 from inspect_flow._util.not_given import default, default_none
 from inspect_flow._util.path_util import apply_bundle_url_mappings, cwd_relative_path
@@ -289,13 +290,18 @@ def _print_result(
     title: list[str | Text] | None,
 ) -> None:
     success, logs = result
-    num_success = len([log for log in logs if log.status == "success"])
-    if success and num_success < len(logs):
+    # Handle-fed logs do not decide the eval set's result, as in Inspect.
+    task_logs = [log for log in logs if not is_handle_fed(log)]
+    tasks_succeeded = all(log.status == "success" for log in task_logs)
+    all_succeeded = all(log.status == "success" for log in logs)
+    if success and not tasks_succeeded:
         logger.error("Some logs failed even though the eval set succeeded.")
-    elif not success and num_success == len(logs):
+    elif not success and all_succeeded:
         logger.error("All logs successful even though the eval set failed.")
 
-    if num_success < len(logs):
+    # An interrupted or failed run still reports its handle-fed logs' errors.
+    completed = tasks_succeeded and (success or all_succeeded)
+    if not completed:
         summary = format_prefix("warning") + " Completed with errors"
     else:
         summary = format_prefix("success") + " All tasks completed"
@@ -303,7 +309,7 @@ def _print_result(
     elapsed = str(timedelta(seconds=int(elapsed_time)))
 
     options = spec.options or FlowOptions()
-    for log in logs:
+    for log in task_logs:
         id = task_identifier(log, None)
         info = task_log_info.get(id)
         if not info:
@@ -340,7 +346,7 @@ def _print_result(
         if bundle_url_output:
             flow_print(bundle_url_output, soft_wrap=True, crop=False)
 
-    if num_success < len(logs):
+    if not completed:
         flow_print("Unsuccessful Tasks:")
         for log in logs:
             if log.status == "error":

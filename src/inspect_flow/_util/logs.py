@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from logging import getLogger
 
 from fsspec.core import split_protocol
+from inspect_ai._eval.task import sample_source
 from inspect_ai._util.file import absolute_file_path, copy_file, filesystem
 from inspect_ai.log import (
     EvalLog,
@@ -25,6 +26,16 @@ from inspect_flow._util.path_util import path_join
 _TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}[:\-]\d{2}[:\-]\d{2}")
 
 logger = getLogger(__name__)
+
+# Tasks fed through a handle are new in inspect-ai 0.3.293; older releases write no such logs.
+_HANDLE_DATASET_NAME: str | None = getattr(sample_source, "HANDLE_DATASET_NAME", None)
+
+
+def is_handle_fed(log: EvalLog) -> bool:
+    return (
+        _HANDLE_DATASET_NAME is not None
+        and log.eval.dataset.name == _HANDLE_DATASET_NAME
+    )
 
 
 def samples_complete(samples_and_totals: Iterable[tuple[int, int | None]]) -> bool:

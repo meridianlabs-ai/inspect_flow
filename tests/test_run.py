@@ -41,7 +41,7 @@ from inspect_flow._util.logging import (
     init_flow_logging,
     update_log_level,
 )
-from inspect_flow.api import dump_spec, load_spec_data
+from inspect_flow.api import check, dump_spec, load_spec_data
 from inspect_scout import ScannerSpec
 from local_eval.my_scanners import keyword_scanner
 from packaging.version import Version
@@ -1806,3 +1806,94 @@ def test_store_write_error_after_successful_eval() -> None:
 
     assert result.success
     assert [log.status for log in result.logs] == ["success"]
+
+
+handle_task = task_dir + "/handle.py@search"
+
+
+def _handle_spec(
+    log_dir: str,
+    task: str = handle_task,
+    options: FlowOptions | None = None,
+    **args: bool,
+) -> FlowSpec:
+    return FlowSpec(
+        log_dir=log_dir,
+        tasks=[FlowTask(name=task, model="mockllm/mock-llm", args=args)],
+        options=options,
+    )
+
+
+def test_handle_fed_logs_do_not_block_resume(tmp_path: Path) -> None:
+    log_dir = str(tmp_path / "logs")
+    spec = _handle_spec(log_dir)
+    result = run_eval_set(spec=spec, base_dir=".")
+    assert sorted(log.eval.task for log in result.logs) == ["rollout", handle_task]
+
+    # the rollout log belongs to search, so resume, dry-run and check accept it
+    assert run_eval_set(spec=spec, base_dir=".").success
+    run_eval_set(spec=spec, base_dir=".", dry_run=True)
+    checked = check(spec=spec, base_dir=".")
+    assert checked.unrecognized == []
+    assert [t.samples for t in checked.tasks] == [1]
+
+    # the search log is still unexpected for another task
+    with pytest.raises(PrerequisiteError, match="handle.py@search"):
+        run_eval_set(spec=_handle_spec(log_dir, task_file + "@noop"), base_dir=".")
+
+
+def test_handle_fed_error_does_not_fail_the_run(
+    tmp_path: Path, recording_console: Console
+) -> None:
+    log_dir = str(tmp_path / "logs")
+    result = run_eval_set(spec=_handle_spec(log_dir, fail_rollout=True), base_dir=".")
+
+    assert result.success
+    assert sorted(log.status for log in result.logs) == ["error", "success"]
+    out = recording_console.export_text()
+    assert "All tasks completed" in out
+    assert "Some logs failed" not in out
+    assert "does not match any task" not in out
+
+
+def test_ordinary_error_with_handle_fed_log_fails_the_run(
+    tmp_path: Path, recording_console: Console
+) -> None:
+    log_dir = str(tmp_path / "logs")
+    spec = _handle_spec(
+        log_dir,
+        options=FlowOptions(retry_attempts=0),
+        fail_rollout=True,
+        fail_search=True,
+    )
+    result = run_eval_set(spec=spec, base_dir=".")
+
+    assert not result.success
+    out = recording_console.export_text()
+    assert "Completed with errors" in out
+    assert "search: ValueError('search fails')" in out
+    assert "rollout: ValueError('rollout fails')" in out
+
+
+def test_interrupt_with_failed_handle_fed_log_reports_errors(
+    tmp_path: Path, recording_console: Console
+) -> None:
+    log_dir = str(tmp_path / "logs")
+
+    def eval_set_then_interrupt(*args: Any, **kwargs: Any) -> None:
+        eval_set(*args, **kwargs)
+        raise KeyboardInterrupt()
+
+    with patch(
+        "inspect_flow._runner.run.eval_set", side_effect=eval_set_then_interrupt
+    ):
+        result = run_eval_set(
+            spec=_handle_spec(log_dir, fail_rollout=True), base_dir="."
+        )
+
+    assert not result.success
+    assert sorted(log.status for log in result.logs) == ["error", "success"]
+    out = recording_console.export_text()
+    assert "Completed with errors" in out
+    assert "rollout: ValueError('rollout fails')" in out
+    assert "All logs successful" not in out
