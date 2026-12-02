@@ -30,7 +30,11 @@ from inspect_flow._types.flow_types import (
     FlowTask,
 )
 from inspect_flow._util.console import quantity
-from inspect_flow._util.logs import num_valid_samples, samples_complete
+from inspect_flow._util.logs import (
+    is_handle_fed,
+    num_valid_samples,
+    samples_complete,
+)
 from inspect_flow._util.not_given import default_none
 from inspect_flow._util.path_util import path_join, path_str
 from inspect_flow._util.pydantic_util import model_dump
@@ -183,6 +187,9 @@ def find_existing_logs(
         logs_by_task: dict[str, list[Log]] = {}
         unexpected_logs: list[str] = []
         for log in logs:
+            # A handle-fed log belongs to the task that added it, as in Inspect.
+            if is_handle_fed(log.header):
+                continue
             if log.task_identifier in task_id_to_task:
                 logs_by_task.setdefault(log.task_identifier, []).append(log)
             elif mode == "check":

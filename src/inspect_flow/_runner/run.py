@@ -49,6 +49,7 @@ from inspect_flow._util.console import flow_print, format_prefix, path
 from inspect_flow._util.error import FlowHandledError
 from inspect_flow._util.list_util import sequence_to_list
 from inspect_flow._util.logging import get_last_log_level, update_log_level
+from inspect_flow._util.logs import is_handle_fed
 from inspect_flow._util.module_util import execute_file_and_get_last_result
 from inspect_flow._util.not_given import default, default_none
 from inspect_flow._util.path_util import apply_bundle_url_mappings, cwd_relative_path
@@ -289,6 +290,8 @@ def _print_result(
     title: list[str | Text] | None,
 ) -> None:
     success, logs = result
+    # Handle-fed logs do not decide the eval set's result, as in Inspect.
+    logs = [log for log in logs if not is_handle_fed(log)]
     num_success = len([log for log in logs if log.status == "success"])
     if success and num_success < len(logs):
         logger.error("Some logs failed even though the eval set succeeded.")
