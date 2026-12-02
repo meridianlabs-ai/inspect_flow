@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.17.1](https://github.com/meridianlabs-ai/inspect_flow/compare/v0.17.0...v0.17.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* accept handle-fed task logs from inspect-ai 0.3.294 ([#1008](https://github.com/meridianlabs-ai/inspect_flow/issues/1008)) ([421eb8a](https://github.com/meridianlabs-ai/inspect_flow/commit/421eb8a1547150fb6b85ccf543481ea208f16cb7))
+* convert flow step options annotated int | None or float | None to numbers ([#993](https://github.com/meridianlabs-ai/inspect_flow/issues/993)) ([2e8bd1a](https://github.com/meridianlabs-ai/inspect_flow/commit/2e8bd1abbc8badb459b016ae90115d9e6a56d699))
+* do not write scout.yaml when scan is a dry run ([#996](https://github.com/meridianlabs-ai/inspect_flow/issues/996)) ([cf16fc3](https://github.com/meridianlabs-ai/inspect_flow/commit/cf16fc384da1c5341232fb216f455e34020df844))
+* keep the trailing slash of a local prefix in flow store remove ([#971](https://github.com/meridianlabs-ai/inspect_flow/issues/971)) ([0fd2d91](https://github.com/meridianlabs-ai/inspect_flow/commit/0fd2d919b2050fffa95efd1837b0bc11562b49ae))
+* match copy source_prefix on whole directory components ([#966](https://github.com/meridianlabs-ai/inspect_flow/issues/966)) ([33f909c](https://github.com/meridianlabs-ai/inspect_flow/commit/33f909c1cd56ad797eb2efaf46e89c6fdd2b8557))
+* raise NoLogsError when run_step filters an empty log list ([#992](https://github.com/meridianlabs-ai/inspect_flow/issues/992)) ([afc5508](https://github.com/meridianlabs-ai/inspect_flow/commit/afc550892fa07a0def54cda9e4b8105fa68b9b1d))
+* recognise an inspect-ai pin on a hashed or commented line in a requirements.txt dependency_file ([#978](https://github.com/meridianlabs-ai/inspect_flow/issues/978)) ([5ed0f95](https://github.com/meridianlabs-ai/inspect_flow/commit/5ed0f95ed881b72c55c52bd3f20397f98742dc94))
+* resolve relative bundle_url_mappings keys when only embed_viewer is set ([#979](https://github.com/meridianlabs-ai/inspect_flow/issues/979)) ([1c9829b](https://github.com/meridianlabs-ai/inspect_flow/commit/1c9829b2ddb546b017666b3220e2f67ef3b299f8))
+* return no configs from configs_matrix when config is an empty list ([#995](https://github.com/meridianlabs-ai/inspect_flow/issues/995)) ([9eeb8c5](https://github.com/meridianlabs-ai/inspect_flow/commit/9eeb8c5d2a36151a6abfbbe5a8ab7d7d46cc5c75))
+* return the eval set result when adding logs to the store fails after the run ([#994](https://github.com/meridianlabs-ai/inspect_flow/issues/994)) ([ea41ebe](https://github.com/meridianlabs-ai/inspect_flow/commit/ea41ebe9ae0cffa7790d4279c6082988d4289d31))
+* use the selected sample count as the total in flow list log ([#965](https://github.com/meridianlabs-ai/inspect_flow/issues/965)) ([427f1eb](https://github.com/meridianlabs-ai/inspect_flow/commit/427f1ebcbc47fb2cbebfc8d2733f65519e6817b7))
+
 ## [0.17.0](https://github.com/meridianlabs-ai/inspect_flow/compare/v0.16.0...v0.17.0) (2026-11-23)
 
 
