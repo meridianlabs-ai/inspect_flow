@@ -459,10 +459,10 @@ def _validate_field_value(model: type[BaseModel], name: str, value: Any) -> Any:
     annotation = model.model_fields[name].rebuild_annotation()
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         # a model type carries its own config, and TypeAdapter rejects a config for it
-        return annotation.model_validate(value)
+        return annotation.model_validate(value, extra="forbid")
     return TypeAdapter(
         annotation, config=ConfigDict(arbitrary_types_allowed=True)
-    ).validate_python(value)
+    ).validate_python(value, extra="forbid")
 
 
 def _apply_override_to_dict(

@@ -371,7 +371,36 @@ def test_overrides_of_dicts():
 def test_overrides_replacing_set_model_fields_are_validated(
     override: str, path: list[str], expected: Any
 ) -> None:
-    config = FlowSpec(
+    value: Any = _apply_overrides(_spec_with_set_fields(), [override])
+    for key in path:
+        value = getattr(value, key)
+    assert value == expected
+
+
+@pytest.mark.parametrize(
+    ("override", "unknown_key"),
+    [
+        (
+            'defaults.config.response_schema.json_schema={"type": "string", "tpye": "x"}',
+            "tpye",
+        ),
+        (
+            'defaults.config.response_schema={"name": "r", "json_schema": {"type": "string"}, "strcit": true}',
+            "strcit",
+        ),
+        ('defaults.config={"batch": {"size": 10, "sise": 3}}', "sise"),
+    ],
+    ids=["json_schema", "response_schema", "defaults.config"],
+)
+def test_overrides_replacing_set_model_fields_reject_unknown_keys(
+    override: str, unknown_key: str
+) -> None:
+    with pytest.raises(ValidationError, match=unknown_key):
+        _apply_overrides(_spec_with_set_fields(), [override])
+
+
+def _spec_with_set_fields() -> FlowSpec:
+    return FlowSpec(
         options=FlowOptions(limit=5),
         defaults=FlowDefaults(
             config=GenerateConfig(
@@ -383,10 +412,6 @@ def test_overrides_replacing_set_model_fields_are_validated(
         ),
         tasks=["local_eval/noop"],
     )
-    value: Any = _apply_overrides(config, [override])
-    for key in path:
-        value = getattr(value, key)
-    assert value == expected
 
 
 def test_load_config_args() -> None:
