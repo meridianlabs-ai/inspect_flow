@@ -21,7 +21,7 @@ from inspect_flow._util.pydantic_util import (
 _PREAMBLE = "cannot be serialized and recreated in another process."
 _TASK_MESSAGE = f"An already-instantiated Task object {_PREAMBLE} Fix: use FlowTask with a registry or file task name."
 _MODEL_MESSAGE = f"An already-instantiated Model object {_PREAMBLE} Fix: use FlowModel or a model name string."
-MODEL_SETTINGS_MESSAGE = "This Model would be recreated in another process without all of its {}: inspect_ai leaves some settings out of a serialized Model, such as credentials and aws_* args. Fix: create the Model in the code that receives it, with credentials supplied through the environment. Pass a model name string in its place only if that code accepts one."
+MODEL_SETTINGS_MESSAGE = "This Model would be recreated in another process without all of its settings ({}): inspect_ai leaves some settings out of a serialized Model, such as credentials and aws_* args. Fix: create the Model in the code that receives it, with credentials supplied through the environment. Pass a model name string in its place only if that code accepts one."
 _SCORER_MESSAGE = f"An already-instantiated Scorer object {_PREAMBLE} Fix: use FlowScorer or a scorer name string."
 _AGENT_MESSAGE = f"An already-instantiated Agent object {_PREAMBLE} Fix: use FlowAgent or an agent name string."
 _SOLVER_MESSAGE = f"An already-instantiated Solver object {_PREAMBLE} Fix: use FlowSolver or a solver name string."

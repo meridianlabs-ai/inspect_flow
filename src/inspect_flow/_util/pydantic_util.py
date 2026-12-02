@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from typing import Any
 
+from inspect_ai._util.json import jsonable_python
 from inspect_ai._util.registry import is_registry_object, registry_info, registry_value
 from inspect_ai.model import Model
 from pydantic import BaseModel
@@ -48,26 +49,37 @@ def lost_model_settings(model: Model) -> list[str]:
     credentials and `aws_*` args out of.
     """
     value = registry_value(model)
-    settings = {
-        "model_args": model.model_args,
-        "base_url": model.api.base_url,
-        "config": model.config,
-    }
-    return [
-        name
-        for name, setting in settings.items()
-        if _as_json(value[name]) != _as_json(setting)
+    sent = value["model_args"]
+    lost = [
+        f"model_args[{key!r}]"
+        for key, arg in model.model_args.items()
+        if _arg_lost(arg, sent.get(key, _DROPPED))
     ]
+    if value["base_url"] != model.api.base_url:
+        lost.append("base_url")
+    if value["config"] != jsonable_python(model.config):
+        lost.append("config")
+    return lost
+
+
+_DROPPED = object()
+
+
+def _arg_lost(arg: Any, sent: Any) -> bool:
+    if sent is _DROPPED:
+        # The receiver's default stands in, which is None for the aws_* args
+        # inspect_ai drops.
+        return arg is not None
+    # An arg inspect_ai left alone is the same object and is not converted:
+    # that could raise, or drain a generator. One it rewrote is compared as
+    # JSON, the form it crosses the boundary in, so a tuple written as a list
+    # is not lost. `repr` keeps a value JSON cannot hold apart from the null
+    # written in its place.
+    return sent is not arg and _as_json(sent) != _as_json(arg)
 
 
 def _as_json(value: Any) -> Any:
-    # Settings cross the boundary as JSON, so a tuple that arrives as a list is
-    # not lost. `repr` keeps a value JSON cannot hold apart from the null that
-    # inspect_ai may record in its place. base64 because undecodable bytes
-    # would raise here; the dump reports those.
-    return to_jsonable_python(
-        value, exclude_none=True, bytes_mode="base64", fallback=repr
-    )
+    return to_jsonable_python(value, fallback=repr)
 
 
 def survives_round_trip(obj: Any) -> bool:

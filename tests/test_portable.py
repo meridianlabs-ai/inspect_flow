@@ -406,16 +406,24 @@ def test_live_model_that_serializes_unchanged_passes() -> None:
 def test_live_model_with_json_coerced_args_passes() -> None:
     # The boundary is JSON: a tuple reaches the child as a list however the
     # Model is serialized, so it is not a setting the Model loses.
-    model = get_model("mockllm/model", stop=("a", "b"), cache_dir=Path("/models"))
+    model = get_model(
+        "mockllm/model",
+        stop=("a", "b"),
+        cache_dir=Path("/models"),
+        body=b"text",
+        options=GenerateConfig(temperature=0.5),
+        aws_profile=None,
+    )
     specs = _in_reinflated_fields(model)
     for spec in specs.values():
         validate_portable_spec(spec)
     args = _task_attr("args")(_reload(specs["tasks[0].args['grader']"]))
     assert isinstance(args, Mapping)
-    assert registry_kwargs(**args)["grader"].model_args == {
-        "stop": ["a", "b"],
-        "cache_dir": "/models",
-    }
+    rebuilt = registry_kwargs(**args)["grader"].model_args
+    assert rebuilt["stop"] == ["a", "b"]
+    assert rebuilt["cache_dir"] == "/models"
+    assert rebuilt["body"] == "text"
+    assert rebuilt["options"]["temperature"] == 0.5
 
 
 class _NoBoolEq:
@@ -434,8 +442,14 @@ def test_live_model_with_unserializable_arg_is_rejected() -> None:
 @pytest.mark.parametrize(
     ("model", "lost"),
     [
-        (get_model("mockllm/model", auth_token="s3cret"), "model_args"),
-        (get_model("mockllm/model", aws_region="us-east-1"), "model_args"),
+        (
+            get_model("mockllm/model", auth_token="s3cret", device="cpu"),
+            "model_args['auth_token']",
+        ),
+        (
+            get_model("mockllm/model", aws_region="us-east-1"),
+            "model_args['aws_region']",
+        ),
         (
             get_model(
                 "mockllm/model",
@@ -456,7 +470,7 @@ def test_live_model_that_loses_settings_is_rejected(model: Model, lost: str) -> 
     # its first request, or quietly take its AWS settings from the environment.
     for path, spec in _in_reinflated_fields(model).items():
         assert _paths(spec) == [path]
-        assert f"without all of its {lost}:" in _first_message(spec)
+        assert f"without all of its settings ({lost}):" in _first_message(spec)
         assert "s3cret" not in _first_message(spec)
 
 

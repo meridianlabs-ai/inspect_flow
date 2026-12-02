@@ -165,7 +165,11 @@ def _wire_fallback(obj: Any) -> Any:
     if is_nameable_callable(value):
         return callable_name(value)
     if isinstance(obj, Model) and (lost := lost_model_settings(obj)):
-        raise ValueError(MODEL_SETTINGS_MESSAGE.format(", ".join(lost)))
+        # the fallback cannot tell which field the Model is in
+        raise ValueError(
+            MODEL_SETTINGS_MESSAGE.format(", ".join(lost))
+            + " In a `model` or `model_roles` field, use a FlowModel."
+        )
     raise ValueError(
         f"{type(obj).__name__} object cannot be represented in a portable spec "
         "dump: only registered objects reconstruct in another process. Register "
