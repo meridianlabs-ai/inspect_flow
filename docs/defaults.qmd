@@ -43,10 +43,12 @@ Defaults follow a hierarchy where **more specific settings override less specifi
 **For GenerateConfig:**
 
 1.  Global config defaults (`defaults.config`)
-2.  Global model config defaults (`defaults.model.config`)
-3.  Model prefix config defaults (`defaults.model_prefix.config`)
-4.  Task-specific config (`task.config`)
+2.  Task-specific config (`task.config`)
+3.  Global model config defaults (`defaults.model.config`)
+4.  Model prefix config defaults (`defaults.model_prefix.config`)
 5.  Model-specific config (`model.config`) — **highest priority**
+
+Model defaults and matching model-prefix defaults fill unset fields in `model.config`. These inherited values also override `task.config`. To override a model default for one task, set the field in that task's `model.config`.
 
 **Example hierarchy in action:**
 
@@ -55,8 +57,8 @@ Defaults follow a hierarchy where **more specific settings override less specifi
 ```
 
 1.  Global defaults: `temperature=0.0, max_tokens=100`
-2.  Prefix defaults override: `temperature=0.5` (for OpenAI models)
-3.  Task config overrides: `temperature=0.7`
+2.  Prefix defaults: `temperature=0.5` (for OpenAI models)
+3.  Task config overrides the global default: `temperature=0.7`. The prefix default would override it if the model did not set `temperature`.
 4.  **Model config wins**: `temperature=1.0, max_tokens=100`
 
 **Final result:** `temperature=1.0` (most specific), `max_tokens=100` (from global defaults)

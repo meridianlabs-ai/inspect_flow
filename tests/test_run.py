@@ -646,6 +646,53 @@ def test_config_model_prefixes(mock_eval_set: MagicMock) -> None:
     assert model_config.system_message == "Model Class Prefix Default"
 
 
+def test_config_model_defaults_merged_by_field(mock_eval_set: MagicMock) -> None:
+    run_eval_set(
+        spec=(
+            FlowSpec(
+                log_dir=init_test_logs(),
+                defaults=FlowDefaults(
+                    model=FlowModel(config=GenerateConfig(max_tokens=50)),
+                    model_prefix={
+                        "mockllm/": FlowModel(
+                            config=GenerateConfig(max_connections=20, seed=1)
+                        ),
+                        "mockllm/mock-": FlowModel(
+                            config=GenerateConfig(max_connections=30)
+                        ),
+                    },
+                ),
+                tasks=[
+                    FlowTask(
+                        name=task_file + "@noop",
+                        config=GenerateConfig(
+                            max_connections=5, seed=2, max_tokens=10, top_p=0.9
+                        ),
+                        model=FlowModel(
+                            name="mockllm/mock-llm",
+                            config=GenerateConfig(temperature=1.0),
+                        ),
+                    )
+                ],
+            )
+        ),
+        base_dir=".",
+    )
+
+    mock_eval_set.assert_called_once()
+    tasks_arg = mock_eval_set.call_args.kwargs["tasks"]
+    assert len(tasks_arg) == 1
+    assert isinstance(tasks_arg[0], Task)
+    assert isinstance(tasks_arg[0].model, Model)
+
+    for config in (tasks_arg[0].config, tasks_arg[0].model.config):
+        assert config.temperature == 1.0
+        assert config.max_connections == 30
+        assert config.seed == 1
+        assert config.max_tokens == 50
+    assert tasks_arg[0].config.top_p == 0.9
+
+
 def test_task_defaults(mock_eval_set: MagicMock) -> None:
     run_eval_set(
         spec=(
@@ -673,6 +720,45 @@ def test_task_defaults(mock_eval_set: MagicMock) -> None:
     assert isinstance(tasks_arg[0].model, Model)
     assert tasks_arg[0].model.name == "mock-llm"
     assert tasks_arg[0].metadata["subset"] == "original"
+
+
+def test_task_config_defaults_merged_by_field(mock_eval_set: MagicMock) -> None:
+    run_eval_set(
+        spec=(
+            FlowSpec(
+                log_dir=init_test_logs(),
+                defaults=FlowDefaults(
+                    task=FlowTask(config=GenerateConfig(max_tokens=50)),
+                    task_prefix={
+                        task_file: FlowTask(
+                            config=GenerateConfig(max_connections=20, seed=1)
+                        ),
+                        task_file + "@": FlowTask(
+                            config=GenerateConfig(max_connections=30)
+                        ),
+                    },
+                ),
+                tasks=[
+                    FlowTask(
+                        name=task_file + "@noop",
+                        model="mockllm/mock-llm",
+                        config=GenerateConfig(temperature=1.0),
+                    )
+                ],
+            )
+        ),
+        base_dir=".",
+    )
+
+    mock_eval_set.assert_called_once()
+    tasks_arg = mock_eval_set.call_args.kwargs["tasks"]
+    assert len(tasks_arg) == 1
+    assert isinstance(tasks_arg[0], Task)
+    config = tasks_arg[0].config
+    assert config.temperature == 1.0
+    assert config.max_connections == 30
+    assert config.seed == 1
+    assert config.max_tokens == 50
 
 
 def test_task_not_given(mock_eval_set: MagicMock) -> None:
