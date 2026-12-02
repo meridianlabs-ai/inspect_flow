@@ -291,14 +291,17 @@ def _print_result(
 ) -> None:
     success, logs = result
     # Handle-fed logs do not decide the eval set's result, as in Inspect.
-    logs = [log for log in logs if not is_handle_fed(log)]
-    num_success = len([log for log in logs if log.status == "success"])
-    if success and num_success < len(logs):
+    task_logs = [log for log in logs if not is_handle_fed(log)]
+    tasks_succeeded = all(log.status == "success" for log in task_logs)
+    all_succeeded = all(log.status == "success" for log in logs)
+    if success and not tasks_succeeded:
         logger.error("Some logs failed even though the eval set succeeded.")
-    elif not success and num_success == len(logs):
+    elif not success and all_succeeded:
         logger.error("All logs successful even though the eval set failed.")
 
-    if num_success < len(logs):
+    # An interrupted or failed run still reports its handle-fed logs' errors.
+    completed = tasks_succeeded and (success or all_succeeded)
+    if not completed:
         summary = format_prefix("warning") + " Completed with errors"
     else:
         summary = format_prefix("success") + " All tasks completed"
@@ -306,7 +309,7 @@ def _print_result(
     elapsed = str(timedelta(seconds=int(elapsed_time)))
 
     options = spec.options or FlowOptions()
-    for log in logs:
+    for log in task_logs:
         id = task_identifier(log, None)
         info = task_log_info.get(id)
         if not info:
@@ -343,7 +346,7 @@ def _print_result(
         if bundle_url_output:
             flow_print(bundle_url_output, soft_wrap=True, crop=False)
 
-    if num_success < len(logs):
+    if not completed:
         flow_print("Unsuccessful Tasks:")
         for log in logs:
             if log.status == "error":

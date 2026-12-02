@@ -1861,11 +1861,39 @@ def test_ordinary_error_with_handle_fed_log_fails_the_run(
 ) -> None:
     log_dir = str(tmp_path / "logs")
     spec = _handle_spec(
-        log_dir, options=FlowOptions(retry_attempts=0), fail_search=True
+        log_dir,
+        options=FlowOptions(retry_attempts=0),
+        fail_rollout=True,
+        fail_search=True,
     )
     result = run_eval_set(spec=spec, base_dir=".")
 
     assert not result.success
     out = recording_console.export_text()
     assert "Completed with errors" in out
-    assert "search fails" in out
+    assert "search: ValueError('search fails')" in out
+    assert "rollout: ValueError('rollout fails')" in out
+
+
+def test_interrupt_with_failed_handle_fed_log_reports_errors(
+    tmp_path: Path, recording_console: Console
+) -> None:
+    log_dir = str(tmp_path / "logs")
+
+    def eval_set_then_interrupt(*args: Any, **kwargs: Any) -> None:
+        eval_set(*args, **kwargs)
+        raise KeyboardInterrupt()
+
+    with patch(
+        "inspect_flow._runner.run.eval_set", side_effect=eval_set_then_interrupt
+    ):
+        result = run_eval_set(
+            spec=_handle_spec(log_dir, fail_rollout=True), base_dir="."
+        )
+
+    assert not result.success
+    assert sorted(log.status for log in result.logs) == ["error", "success"]
+    out = recording_console.export_text()
+    assert "Completed with errors" in out
+    assert "rollout: ValueError('rollout fails')" in out
+    assert "All logs successful" not in out
