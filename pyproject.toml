@@ -111,7 +111,7 @@ openai = "6 hours"
 # API surface, advanced by each `inspect-update` PR. Independent of
 # the `inspect-ai>=` dependency floor, which is only raised when a release
 # would completely break flow on older versions.
-inspect-reconciled-version = "0.3.292"
+inspect-reconciled-version = "0.3.294"
 
 [tool.pyright]
 include = ["src", "tests", "examples"]
