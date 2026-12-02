@@ -225,7 +225,7 @@ def test_dump_encodes_live_model_in_args():
 def test_dump_rejects_live_model_that_loses_settings():
     model = get_model("mockllm/m", auth_token="s3cret")
     spec = FlowSpec(tasks=[FlowTask(name="mod/task", args={"grader": model})])
-    with pytest.raises(ValueError, match="Model object cannot be represented"):
+    with pytest.raises(ValueError, match="without all of its model_args"):
         dump_spec(spec)
 
 

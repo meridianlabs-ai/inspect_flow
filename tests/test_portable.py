@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 from types import MappingProxyType
 from typing import overload
 
@@ -400,6 +401,33 @@ def test_live_model_that_serializes_unchanged_passes() -> None:
     assert rebuilt.model_args == model.model_args
     assert rebuilt.api.base_url == model.api.base_url
     assert rebuilt.config == model.config
+
+
+def test_live_model_with_json_coerced_args_passes() -> None:
+    # The boundary is JSON: a tuple reaches the child as a list however the
+    # Model is serialized, so it is not a setting the Model loses.
+    model = get_model("mockllm/model", stop=("a", "b"), cache_dir=Path("/models"))
+    specs = _in_reinflated_fields(model)
+    for spec in specs.values():
+        validate_portable_spec(spec)
+    args = _task_attr("args")(_reload(specs["tasks[0].args['grader']"]))
+    assert isinstance(args, Mapping)
+    assert registry_kwargs(**args)["grader"].model_args == {
+        "stop": ["a", "b"],
+        "cache_dir": "/models",
+    }
+
+
+class _NoBoolEq:
+    # Like a numpy array, whose `==` does not give a bool.
+    def __eq__(self, other: object) -> bool:
+        raise ValueError("ambiguous")
+
+
+def test_live_model_with_unserializable_arg_is_rejected() -> None:
+    model = get_model("mockllm/model", weights=_NoBoolEq())
+    for path, spec in _in_reinflated_fields(model).items():
+        assert _paths(spec) == [path]
 
 
 @requires_model_redaction

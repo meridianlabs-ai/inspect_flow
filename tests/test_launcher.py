@@ -32,7 +32,6 @@ from inspect_flow.api import SpecNotPortableError
 from rich.console import Console
 
 from tests.conftest import MockVenvSubprocess, mock_call_arg
-from tests.test_helpers.log_helpers import init_test_logs
 from tests.test_helpers.model_helpers import requires_model_redaction
 
 CREATE_VENV_RUN_CALLS = 4
@@ -385,11 +384,13 @@ def test_venv_not_portable_error() -> None:
     assert "'inproc' execution type" in str(e.value)
 
 
-def _spec_with_live_models(execution_type: Literal["inproc", "venv"]) -> FlowSpec:
+def _spec_with_live_models(
+    execution_type: Literal["inproc", "venv"], log_dir: Path
+) -> FlowSpec:
     live = get_model("mockllm/model", auth_token="s3cret")
     return FlowSpec(
         execution_type=execution_type,
-        log_dir=init_test_logs(),
+        log_dir=str(log_dir),
         tasks=[
             FlowTask(
                 name="local_eval/task_with_grader",
@@ -402,11 +403,11 @@ def _spec_with_live_models(execution_type: Literal["inproc", "venv"]) -> FlowSpe
 
 
 @requires_model_redaction
-def test_venv_refuses_live_model_that_loses_settings() -> None:
+def test_venv_refuses_live_model_that_loses_settings(tmp_path: Path) -> None:
     # The child would rebuild each Model without its credential and fail at its
     # first request, part way through the run.
     with pytest.raises(SpecNotPortableError) as e:
-        launch(spec=_spec_with_live_models("venv"), base_dir=".")
+        launch(spec=_spec_with_live_models("venv", tmp_path), base_dir=".")
     for path in (
         "tasks[0].args['grader']",
         "tasks[0].model.model_args['fallback']",
@@ -416,8 +417,8 @@ def test_venv_refuses_live_model_that_loses_settings() -> None:
     assert "'inproc' execution type" in str(e.value)
 
 
-def test_inproc_runs_live_model_that_venv_refuses() -> None:
-    result = launch(spec=_spec_with_live_models("inproc"), base_dir=".")
+def test_inproc_runs_live_model_that_venv_refuses(tmp_path: Path) -> None:
+    result = launch(spec=_spec_with_live_models("inproc", tmp_path), base_dir=".")
     assert result.success
     assert [log.status for log in result.logs] == ["success"]
 

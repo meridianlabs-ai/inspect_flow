@@ -1,10 +1,10 @@
 from collections.abc import Callable
 from typing import Any
 
-from inspect_ai._util.json import jsonable_python
 from inspect_ai._util.registry import is_registry_object, registry_info, registry_value
 from inspect_ai.model import Model
 from pydantic import BaseModel
+from pydantic_core import to_jsonable_python
 
 
 def callable_name(value: Callable[..., Any]) -> str:
@@ -51,9 +51,23 @@ def lost_model_settings(model: Model) -> list[str]:
     settings = {
         "model_args": model.model_args,
         "base_url": model.api.base_url,
-        "config": jsonable_python(model.config),
+        "config": model.config,
     }
-    return [name for name, setting in settings.items() if value[name] != setting]
+    return [
+        name
+        for name, setting in settings.items()
+        if _as_json(value[name]) != _as_json(setting)
+    ]
+
+
+def _as_json(value: Any) -> Any:
+    # Settings cross the boundary as JSON, so a tuple that arrives as a list is
+    # not lost. `repr` keeps a value JSON cannot hold apart from the null that
+    # inspect_ai may record in its place. base64 because undecodable bytes
+    # would raise here; the dump reports those.
+    return to_jsonable_python(
+        value, exclude_none=True, bytes_mode="base64", fallback=repr
+    )
 
 
 def survives_round_trip(obj: Any) -> bool:
