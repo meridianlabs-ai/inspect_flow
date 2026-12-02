@@ -11,6 +11,7 @@ from typing import (
     Any,
     Callable,
     Generic,
+    Iterable,
     Literal,
     Mapping,
     ParamSpec,
@@ -222,6 +223,31 @@ class FlowBase(BaseModel, extra="forbid"):
     @override
     def __str__(self) -> str:
         return str(model_dump(self))
+
+    # An explicit not_given means unset. Keeping it out of model_fields_set
+    # keeps it out of dumps, which keep other explicitly set values (even
+    # defaults) so that they still win over included specs after reloading.
+    @override
+    def model_post_init(self, context: Any) -> None:
+        self._unset_not_given(self.model_fields_set)
+
+    @override
+    def model_copy(
+        self, *, update: Mapping[str, Any] | None = None, deep: bool = False
+    ) -> Self:
+        copied = super().model_copy(update=update, deep=deep)
+        copied._unset_not_given(update or {})
+        return copied
+
+    @override
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        self._unset_not_given([name])
+
+    def _unset_not_given(self, names: Iterable[str]) -> None:
+        self.__pydantic_fields_set__.difference_update(
+            [name for name in names if isinstance(getattr(self, name), NotGiven)]
+        )
 
     def __rich_repr__(self) -> rich.repr.Result:
         for field in self.model_fields_set:
