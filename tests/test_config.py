@@ -1,18 +1,24 @@
+import subprocess
+import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 import yaml
 from botocore.client import BaseClient
 from inspect_ai._util.logger import LogHandlerVar
-from inspect_ai.model import CachePolicy, GenerateConfig
+from inspect_ai.model import CachePolicy, GenerateConfig, ResponseSchema
 from inspect_ai.util import (
     ArchiveSnapshots,
     CheckpointConfig,
+    ComposeConfig,
+    JSONSchema,
     Manual,
     ResticSnapshots,
+    SandboxEnvironmentSpec,
     SandboxSnapshotConfig,
     TimeInterval,
     TokenInterval,
@@ -337,6 +343,179 @@ def test_overrides_of_dicts():
     assert config.options and config.options.metadata
     assert config.options.metadata["new_key1"] == {"sub_key": "sub_val"}
     assert config.options.metadata["new_key2"] == "new_val2"
+
+
+@pytest.mark.parametrize(
+    ("override", "path", "expected"),
+    [
+        ('options={"limit": 3}', ["options"], FlowOptions(limit=3)),
+        (
+            'defaults.config={"temperature": 0.5}',
+            ["defaults", "config"],
+            GenerateConfig(temperature=0.5),
+        ),
+        (
+            'tasks=[{"name": "local_eval/noop2"}]',
+            ["tasks"],
+            [FlowTask(name="local_eval/noop2")],
+        ),
+        (
+            'defaults.config.response_schema.json_schema={"type": "string"}',
+            ["defaults", "config", "response_schema", "json_schema"],
+            JSONSchema(type="string"),
+        ),
+        (
+            "defaults.config.response_schema.json_schema.type=string",
+            ["defaults", "config", "response_schema", "json_schema"],
+            JSONSchema(type="string"),
+        ),
+    ],
+    ids=["options", "defaults.config", "tasks", "json_schema", "json_schema.type"],
+)
+def test_overrides_replacing_set_model_fields_are_validated(
+    override: str, path: list[str], expected: Any
+) -> None:
+    value: Any = _apply_overrides(_spec_with_set_fields(), [override])
+    for key in path:
+        value = getattr(value, key)
+    assert value == expected
+
+
+@pytest.mark.parametrize(
+    ("override", "unknown_key"),
+    [
+        (
+            'defaults.config.response_schema.json_schema={"type": "string", "tpye": "x"}',
+            "tpye",
+        ),
+        (
+            'defaults.config.response_schema={"name": "r", "json_schema": {"type": "string"}, "strcit": true}',
+            "strcit",
+        ),
+        ('defaults.config={"batch": {"size": 10, "sise": 3}}', "sise"),
+    ],
+    ids=["json_schema", "response_schema", "defaults.config"],
+)
+def test_overrides_replacing_set_model_fields_reject_unknown_keys(
+    override: str, unknown_key: str
+) -> None:
+    with pytest.raises(ValidationError, match=unknown_key):
+        _apply_overrides(_spec_with_set_fields(), [override])
+
+
+@pytest.mark.parametrize(
+    ("override", "service_extra", "config_extra"),
+    [
+        (
+            "defaults.task.sandbox.config.x-inspect_docker_sandbox.project_prefix=ci",
+            {"x-local": True},
+            {"x-inspect_docker_sandbox": {"project_prefix": "ci"}},
+        ),
+        (
+            'defaults.task.sandbox.config.x-inspect_docker_sandbox={"project_prefix": "ci"}',
+            {"x-local": True},
+            {"x-inspect_docker_sandbox": {"project_prefix": "ci"}},
+        ),
+        (
+            "defaults.task.sandbox.config.services.default.x-local=false",
+            {"x-local": False},
+            {"x-inspect_docker_sandbox": {"project_prefix": "dev"}},
+        ),
+    ],
+    ids=["extension.key", "extension", "service_extension"],
+)
+def test_overrides_replacing_set_model_extras(
+    override: str, service_extra: dict[str, Any], config_extra: dict[str, Any]
+) -> None:
+    compose = ComposeConfig.model_validate(
+        {
+            "services": {"default": {"image": "python", "x-local": True}},
+            "x-inspect_docker_sandbox": {"project_prefix": "dev"},
+        }
+    )
+    spec = FlowSpec(
+        defaults=FlowDefaults(
+            task=FlowTask(sandbox=SandboxEnvironmentSpec("docker", compose))
+        ),
+        tasks=["local_eval/noop"],
+    )
+    spec = _apply_overrides(spec, [override])
+    assert spec.defaults and spec.defaults.task
+    sandbox = spec.defaults.task.sandbox
+    assert isinstance(sandbox, SandboxEnvironmentSpec)
+    assert isinstance(sandbox.config, ComposeConfig)
+    assert sandbox.config.model_extra == config_extra
+    assert sandbox.config.services["default"].model_extra == service_extra
+
+
+def _spec_with_set_fields() -> FlowSpec:
+    return FlowSpec(
+        options=FlowOptions(limit=5),
+        defaults=FlowDefaults(
+            config=GenerateConfig(
+                max_tokens=100,
+                response_schema=ResponseSchema(
+                    name="r", json_schema=JSONSchema(type="object")
+                ),
+            )
+        ),
+        tasks=["local_eval/noop"],
+    )
+
+
+def test_overrides_replacing_set_factories_in_fresh_process(tmp_path: Path) -> None:
+    # runs in a new interpreter: once other tests have built FlowModel, FlowSolver,
+    # FlowScorer or FlowAgent, their forward references are already resolved
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        yaml.safe_dump(
+            {
+                "defaults": {
+                    "model": {"factory": "mockllm/model"},
+                    "solver": {"factory": "generate"},
+                    "agent": {"factory": "react"},
+                    "task": {"scorer": {"factory": "match"}},
+                },
+                "tasks": [
+                    {
+                        "name": "local_eval/noop",
+                        "model": {"name": "m"},
+                        "solver": {"name": "s"},
+                    },
+                    {
+                        "name": "local_eval/noop",
+                        "solver": {"type": "agent", "name": "a"},
+                    },
+                ],
+            }
+        )
+    )
+    script = """
+import sys
+from inspect_flow._config.load import ConfigOptions, int_load_spec
+spec = int_load_spec(sys.argv[1], ConfigOptions(overrides=sys.argv[2:]))
+t0, t1 = spec.tasks
+print(t0.model.factory, t0.solver.factory, t0.scorer.factory, t1.solver.factory)
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(spec_file),
+            "defaults.model.factory=mockllm/other",
+            "defaults.solver.factory=chain_of_thought",
+            "defaults.task.scorer.factory=includes",
+            "defaults.agent.factory=other",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (
+        result.stdout.splitlines()[-1]
+        == "mockllm/other chain_of_thought includes other"
+    )
 
 
 def test_load_config_args() -> None:
