@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 import yaml
 from inspect_ai import Task
-from inspect_ai.model import GenerateConfig, get_model
+from inspect_ai.model import GenerateConfig, ModelOutput, get_model
 from inspect_ai.tool import think
 from inspect_ai.util import CheckpointConfig, Manual
 from inspect_flow import FlowAgent, FlowModel, FlowOptions, FlowSpec, FlowTask
@@ -16,6 +16,7 @@ from inspect_flow.api import dump_spec, load_spec, load_spec_data
 from pydantic import ValidationError
 
 from tests.local_eval.src.local_eval.noop import noop, sleep_for_solver
+from tests.test_helpers.model_helpers import requires_model_redaction
 
 
 def test_round_trip_preserves_spec():
@@ -227,6 +228,38 @@ def test_dump_rejects_live_model():
     spec = FlowSpec(tasks=[FlowTask(name="mod/task", model=get_model("mockllm/m"))])
     with pytest.raises(ValueError, match="Model"):
         dump_spec(spec)
+
+
+def test_dump_encodes_live_model_in_args():
+    model = get_model("mockllm/m", config=GenerateConfig(temperature=0.5))
+    spec = FlowSpec(tasks=[FlowTask(name="mod/task", args={"grader": model})])
+    data = dump_spec(spec)
+    assert data["tasks"][0]["args"]["grader"]["config"] == {"temperature": 0.5}
+
+
+@requires_model_redaction
+def test_dump_rejects_live_model_that_loses_settings():
+    # the dump cannot tell which field a Model is in, so it gives both fixes
+    model = get_model("mockllm/m", auth_token="s3cret")
+    for task in (
+        FlowTask(name="mod/task", args={"grader": model}),
+        FlowTask(name="mod/task", model=model),
+    ):
+        with pytest.raises(
+            ValueError, match=r"model_args\['auth_token'\].*use a FlowModel"
+        ):
+            dump_spec(FlowSpec(tasks=[task]))
+
+
+def test_dump_leaves_generator_in_live_model_args_unconsumed():
+    # the dump is refused either way; a caller that then runs the model
+    # in-process must still find its outputs
+    outputs = (ModelOutput.from_content("mockllm", text) for text in ("a", "b"))
+    model = get_model("mockllm/m", custom_outputs=outputs)
+    spec = FlowSpec(tasks=[FlowTask(name="mod/task", args={"grader": model})])
+    with pytest.raises(ValueError):
+        dump_spec(spec)
+    assert len(list(outputs)) == 2
 
 
 def test_dump_rejects_live_registry_task_in_typed_field():

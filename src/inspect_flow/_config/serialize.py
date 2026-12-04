@@ -3,12 +3,15 @@ from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from inspect_ai._util.registry import registry_value
+from inspect_ai.model import Model
 from pydantic import ValidationError
 
+from inspect_flow._config.portable import MODEL_SETTINGS_MESSAGE
 from inspect_flow._types.flow_types import FlowSpec, not_given
 from inspect_flow._util.pydantic_util import (
     callable_name,
     is_nameable_callable,
+    lost_model_settings,
     model_dump,
     serializes_to_registry_dict,
 )
@@ -56,7 +59,8 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
 
     Raises:
         ValueError: If the spec cannot be reconstructed from its dump: a live
-            Inspect object in a typed field, an unregistered callable that
+            Inspect object in a typed field, a live `Model` whose serialized
+            form leaves out some of its settings, an unregistered callable that
             pydantic cannot serialize as data such as a plain function or
             lambda (a callable *object* with serializable fields in an untyped
             position instead follows the data-coercion rule above and reloads
@@ -160,6 +164,12 @@ def _wire_fallback(obj: Any) -> Any:
     value = registry_value(obj)
     if is_nameable_callable(value):
         return callable_name(value)
+    if isinstance(obj, Model) and (lost := lost_model_settings(obj)):
+        # the fallback cannot tell which field the Model is in
+        raise ValueError(
+            MODEL_SETTINGS_MESSAGE.format(", ".join(lost))
+            + " In a `model` or `model_roles` field, use a FlowModel."
+        )
     raise ValueError(
         f"{type(obj).__name__} object cannot be represented in a portable spec "
         "dump: only registered objects reconstruct in another process. Register "
