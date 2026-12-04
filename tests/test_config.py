@@ -14,9 +14,11 @@ from inspect_ai.model import CachePolicy, GenerateConfig, ResponseSchema
 from inspect_ai.util import (
     ArchiveSnapshots,
     CheckpointConfig,
+    ComposeConfig,
     JSONSchema,
     Manual,
     ResticSnapshots,
+    SandboxEnvironmentSpec,
     SandboxSnapshotConfig,
     TimeInterval,
     TokenInterval,
@@ -399,6 +401,51 @@ def test_overrides_replacing_set_model_fields_reject_unknown_keys(
 ) -> None:
     with pytest.raises(ValidationError, match=unknown_key):
         _apply_overrides(_spec_with_set_fields(), [override])
+
+
+@pytest.mark.parametrize(
+    ("override", "service_extra", "config_extra"),
+    [
+        (
+            "defaults.task.sandbox.config.x-inspect_docker_sandbox.project_prefix=ci",
+            {"x-local": True},
+            {"x-inspect_docker_sandbox": {"project_prefix": "ci"}},
+        ),
+        (
+            'defaults.task.sandbox.config.x-inspect_docker_sandbox={"project_prefix": "ci"}',
+            {"x-local": True},
+            {"x-inspect_docker_sandbox": {"project_prefix": "ci"}},
+        ),
+        (
+            "defaults.task.sandbox.config.services.default.x-local=false",
+            {"x-local": False},
+            {"x-inspect_docker_sandbox": {"project_prefix": "dev"}},
+        ),
+    ],
+    ids=["extension.key", "extension", "service_extension"],
+)
+def test_overrides_replacing_set_model_extras(
+    override: str, service_extra: dict[str, Any], config_extra: dict[str, Any]
+) -> None:
+    compose = ComposeConfig.model_validate(
+        {
+            "services": {"default": {"image": "python", "x-local": True}},
+            "x-inspect_docker_sandbox": {"project_prefix": "dev"},
+        }
+    )
+    spec = FlowSpec(
+        defaults=FlowDefaults(
+            task=FlowTask(sandbox=SandboxEnvironmentSpec("docker", compose))
+        ),
+        tasks=["local_eval/noop"],
+    )
+    spec = _apply_overrides(spec, [override])
+    assert spec.defaults and spec.defaults.task
+    sandbox = spec.defaults.task.sandbox
+    assert isinstance(sandbox, SandboxEnvironmentSpec)
+    assert isinstance(sandbox.config, ComposeConfig)
+    assert sandbox.config.model_extra == config_extra
+    assert sandbox.config.services["default"].model_extra == service_extra
 
 
 def _spec_with_set_fields() -> FlowSpec:

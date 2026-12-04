@@ -456,6 +456,10 @@ def _apply_override_to_model(obj: _T, keys: list[str], value: str) -> _T:
 
 
 def _validate_field_value(model: type[BaseModel], name: str, value: Any) -> Any:
+    if name not in model.model_fields:
+        # an extra that the model permits (e.g. an x- extension of a Compose
+        # model) has no declared type to validate against
+        return value
     # a model declared before the types it references (e.g. FlowSolver before
     # FlowFactory) can still hold forward references in its fields after it was
     # validated as part of another model, so resolve them in its own module
