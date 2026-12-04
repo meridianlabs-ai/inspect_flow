@@ -456,6 +456,10 @@ def _apply_override_to_model(obj: _T, keys: list[str], value: str) -> _T:
 
 
 def _validate_field_value(model: type[BaseModel], name: str, value: Any) -> Any:
+    # a model declared before the types it references (e.g. FlowSolver before
+    # FlowFactory) can still hold forward references in its fields after it was
+    # validated as part of another model, so resolve them in its own module
+    model.model_rebuild()
     annotation = model.model_fields[name].rebuild_annotation()
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         # a model type carries its own config, and TypeAdapter rejects a config for it

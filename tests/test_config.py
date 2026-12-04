@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -411,6 +413,61 @@ def _spec_with_set_fields() -> FlowSpec:
             )
         ),
         tasks=["local_eval/noop"],
+    )
+
+
+def test_overrides_replacing_set_factories_in_fresh_process(tmp_path: Path) -> None:
+    # runs in a new interpreter: once other tests have built FlowModel, FlowSolver,
+    # FlowScorer or FlowAgent, their forward references are already resolved
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        yaml.safe_dump(
+            {
+                "defaults": {
+                    "model": {"factory": "mockllm/model"},
+                    "solver": {"factory": "generate"},
+                    "agent": {"factory": "react"},
+                    "task": {"scorer": {"factory": "match"}},
+                },
+                "tasks": [
+                    {
+                        "name": "local_eval/noop",
+                        "model": {"name": "m"},
+                        "solver": {"name": "s"},
+                    },
+                    {
+                        "name": "local_eval/noop",
+                        "solver": {"type": "agent", "name": "a"},
+                    },
+                ],
+            }
+        )
+    )
+    script = """
+import sys
+from inspect_flow._config.load import ConfigOptions, int_load_spec
+spec = int_load_spec(sys.argv[1], ConfigOptions(overrides=sys.argv[2:]))
+t0, t1 = spec.tasks
+print(t0.model.factory, t0.solver.factory, t0.scorer.factory, t1.solver.factory)
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(spec_file),
+            "defaults.model.factory=mockllm/other",
+            "defaults.solver.factory=chain_of_thought",
+            "defaults.task.scorer.factory=includes",
+            "defaults.agent.factory=other",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (
+        result.stdout.splitlines()[-1]
+        == "mockllm/other chain_of_thought includes other"
     )
 
 
