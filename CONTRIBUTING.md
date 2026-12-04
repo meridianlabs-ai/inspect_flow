@@ -69,6 +69,10 @@ pytest tests/path/to/test_file.py::test_function_name -v
 
 For a coverage report, use `make cov`.
 
+Every PR must state that you ran the tests that cover your change, including any
+opt-in suites (slow, API-key, Docker) that cover it, name them, and give their
+results. A PR without that statement is not ready for review.
+
 ## Commit messages and releases
 
 We use [Conventional Commits](https://www.conventionalcommits.org/). Because we
