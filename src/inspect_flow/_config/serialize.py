@@ -11,6 +11,7 @@ from inspect_flow._util.pydantic_util import (
     is_nameable_callable,
     model_dump,
     serializes_to_registry_dict,
+    spec_value,
 )
 
 _NOT_GIVEN_DATA = not_given.model_dump(mode="json")
@@ -153,7 +154,7 @@ def _affected_fields(error: ValidationError) -> list[str]:
 
 def _wire_fallback(obj: Any) -> Any:
     if serializes_to_registry_dict(obj):
-        return registry_value(obj)
+        return spec_value(obj)
     # only a registered callable has a reconstructable reference (its registry
     # name); an unregistered callable would encode as a file@name reference
     # that the runtime resolver, which looks up the registry, cannot rebuild

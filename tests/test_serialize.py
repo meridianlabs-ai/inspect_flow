@@ -1,15 +1,19 @@
+import asyncio
 import functools
 import json
 import os
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 import yaml
 from inspect_ai import Task
-from inspect_ai.model import GenerateConfig, get_model
+from inspect_ai.agent import Agent, AgentState, agent
+from inspect_ai.model import GenerateConfig, Model, get_model
 from inspect_ai.tool import think
 from inspect_ai.util import CheckpointConfig, Manual
 from inspect_flow import FlowAgent, FlowModel, FlowOptions, FlowSpec, FlowTask
+from inspect_flow._config.write import config_to_yaml
 from inspect_flow._runner.instantiate import instantiate_tasks
 from inspect_flow._types.flow_types import not_given
 from inspect_flow.api import dump_spec, load_spec, load_spec_data
@@ -221,6 +225,56 @@ def test_dump_encodes_registry_object_in_args():
     tool = data["tasks"][0]["solver"]["args"]["tools"][0]
     assert tool["name"] == "think"
     assert load_spec_data(data) == load_spec_data(json.loads(json.dumps(data)))
+
+
+def _json_transport(spec: FlowSpec) -> FlowSpec:
+    return load_spec_data(json.loads(json.dumps(dump_spec(spec))))
+
+
+def _yaml_transport(spec: FlowSpec) -> FlowSpec:
+    # what a venv run does: write flow.yaml, then validate it in the child
+    return FlowSpec.model_validate(yaml.safe_load(config_to_yaml(spec)))
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_round_trip_keeps_live_model_credentials(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    received: list[Model] = []
+
+    @agent
+    def credentials_agent(model: Model) -> Agent:
+        received.append(model)
+
+        async def execute(state: AgentState) -> AgentState:
+            return state
+
+        return execute
+
+    base_url = "https://user:pass@example.com/v1"
+    headers = {"Authorization": "Bearer secret"}
+    model = get_model(
+        "mockllm/model",
+        base_url=base_url,
+        config=GenerateConfig(extra_headers=headers),
+        auth_token="secret",
+    )
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="tests/local_eval/src/local_eval/noop.py@noop",
+                solver=FlowAgent(name="credentials_agent", args={"model": model}),
+            )
+        ]
+    )
+    instantiate_tasks(transport(spec), base_dir=".")
+
+    (rebuilt,) = received
+    assert rebuilt.api.base_url == base_url
+    assert rebuilt.config.extra_headers == headers
+    assert rebuilt.model_args == {"auth_token": "secret"}
+    # a model rebuilt from redacted credentials refuses to generate
+    asyncio.run(rebuilt.generate("hello"))
 
 
 def test_dump_rejects_live_model():
