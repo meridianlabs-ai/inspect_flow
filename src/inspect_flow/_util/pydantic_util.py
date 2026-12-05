@@ -1,7 +1,14 @@
 from collections.abc import Callable
 from typing import Any
 
-from inspect_ai._util.registry import is_registry_object, registry_info, registry_value
+from inspect_ai._util.json import jsonable_python
+from inspect_ai._util.registry import (
+    ModelDict,
+    is_registry_object,
+    registry_info,
+    registry_value,
+)
+from inspect_ai.model import Model
 from pydantic import BaseModel
 
 
@@ -47,12 +54,25 @@ def survives_round_trip(obj: Any) -> bool:
     return is_nameable_callable(registry_value(obj))
 
 
+def spec_value(obj: Any) -> Any:
+    # inspect's registry_value redacts a model's credentials for eval logs, but
+    # a spec dump rebuilds the model in another process, so it must keep them
+    if isinstance(obj, Model):
+        return ModelDict(
+            model=str(obj),
+            config=jsonable_python(obj.config),
+            base_url=obj.api.base_url,
+            model_args=obj.model_args,
+        )
+    return registry_value(obj)
+
+
 def serialize_fallback(obj: Any) -> Any:
     """Convert non-serializable objects to their string representation.
 
     Uses JSON format for dicts to avoid quote escaping issues in YAML output.
     """
-    value = registry_value(obj)
+    value = spec_value(obj)
     if isinstance(value, dict):
         return value
     if callable(value):
