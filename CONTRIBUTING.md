@@ -69,6 +69,11 @@ pytest tests/path/to/test_file.py::test_function_name -v
 
 For a coverage report, use `make cov`.
 
+Every PR must state that you ran the tests that cover your change, name them,
+and give their results. `make test` skips the slow venv and end-to-end tests; run
+them with `pytest --runslow`, as CI does, when they cover your change. A PR
+without that statement is not ready for review.
+
 ## Commit messages and releases
 
 We use [Conventional Commits](https://www.conventionalcommits.org/). Because we
