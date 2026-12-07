@@ -307,7 +307,10 @@ def test_dump_rejects_registered_object_with_credentialed_model(
 
 @tool
 def model_dict_shaped_tool(
-    model: str, config: dict[str, Any] | None, base_url: str, model_args: list[str]
+    model: Model | str,
+    config: dict[str, Any] | None,
+    base_url: str | None,
+    model_args: dict[str, Any] | list[str],
 ) -> Tool:
     async def execute() -> str:
         """Do nothing."""
@@ -330,6 +333,26 @@ def test_dump_allows_params_shaped_like_model_dict(
         ]
     )
     transport(spec)
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_dump_rejects_credentialed_model_in_params_shaped_like_model_dict(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    model = get_model("mockllm/model", auth_token="secret")
+    shaped = model_dict_shaped_tool(
+        model=model, config={}, base_url=None, model_args={}
+    )
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"tools": [shaped]}),
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="tool 'model_dict_shaped_tool'"):
+        transport(spec)
 
 
 def test_dump_without_inspect_redaction() -> None:

@@ -90,19 +90,20 @@ def spec_value(obj: Any) -> Any:
 
 
 def _has_redacted_model(value: Any) -> bool:
-    # is_model_dict checks only the keys, which ordinary factory params can share
+    # is_model_dict checks only the keys, which ordinary factory params can
+    # share, so a mapping without redactions is still searched as params
     if (
         is_model_dict(value)
         and isinstance(value["config"], dict)
         and isinstance(value["base_url"], str | None)
         and isinstance(value["model_args"], dict)
-    ):
-        headers = value["config"].get("extra_headers")
-        return bool(
-            redacted_names(headers)
+        and (
+            redacted_names(value["config"].get("extra_headers"))
             or is_redacted_url(value["base_url"])
             or redacted_names(value["model_args"])
         )
+    ):
+        return True
     if isinstance(value, dict):
         return any(_has_redacted_model(v) for v in value.values())
     if isinstance(value, list | tuple):
