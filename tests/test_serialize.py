@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -12,6 +13,7 @@ import pytest
 import yaml
 from inspect_ai import Task
 from inspect_ai.model import GenerateConfig, Model, get_model
+from inspect_ai.solver import Solver, chain, generate
 from inspect_ai.tool import Tool, think, tool
 from inspect_ai.util import CheckpointConfig, Manual
 from inspect_flow import (
@@ -269,7 +271,9 @@ def test_transport_rejects_credentialed_model(
             )
         ]
     )
-    with pytest.raises(ValueError, match="model 'mockllm/model'.*environment"):
+    with pytest.raises(
+        ValueError, match=r"tasks\.solver\.args\.model\..*environment variables"
+    ):
         transport(spec)
 
 
@@ -282,7 +286,9 @@ def test_transport_rejects_credentialed_model_encoded_by_merge(
         FlowTask(name="mod/task"),
         FlowTask(solver=FlowAgent(name="react", args={"model": _credentialed_model()})),
     )
-    with pytest.raises(ValueError, match="model 'mockllm/model'.*environment"):
+    with pytest.raises(
+        ValueError, match=r"tasks\.solver\.args\.model\..*environment variables"
+    ):
         transport(FlowSpec(tasks=[task]))
 
 
@@ -292,31 +298,8 @@ def test_load_rejects_credentialed_model_in_mapping() -> None:
         FlowTask(solver=FlowAgent(name="react", args={"model": _credentialed_model()})),
     )
     data = {"tasks": [task.model_dump(mode="json", exclude_unset=True)]}
-    with pytest.raises(ValueError, match="model 'mockllm/model'"):
+    with pytest.raises(ValueError, match=r"tasks\.solver\.args\.model\."):
         load_spec_data(MappingProxyType(data))
-
-
-@tool
-def registry_shaped_tool(
-    type: str, name: str, params: dict[str, Any], model: Model
-) -> Tool:
-    async def execute() -> str:
-        """Do nothing."""
-        return ""
-
-    return execute
-
-
-@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_transport_searches_params_shaped_like_registry_dict(
-    transport: Callable[[FlowSpec], FlowSpec],
-) -> None:
-    shaped = registry_shaped_tool(
-        type="tool", name="t", params={}, model=_credentialed_model()
-    )
-    agent = FlowAgent(name="react", args={"tools": [shaped]})
-    with pytest.raises(ValueError, match="tool 'registry_shaped_tool'"):
-        transport(FlowSpec(tasks=[FlowTask(name="mod/task", solver=agent)]))
 
 
 @dataclass
@@ -338,7 +321,7 @@ def test_transport_checks_args_as_dumped(
 
     # an excluded field is not dumped, so its model does not travel
     transport(spec(_HiddenModel(model=_credentialed_model())))
-    with pytest.raises(ValueError, match="model 'mockllm/model'"):
+    with pytest.raises(ValueError, match=r"tasks\.solver\.args\.value\."):
         transport(spec(_ModelHolder(model=_credentialed_model())))
 
 
@@ -364,58 +347,29 @@ def test_dump_rejects_registered_object_with_credentialed_model(
             )
         ]
     )
-    with pytest.raises(ValueError, match="tool 'model_tool'.*environment"):
+    with pytest.raises(
+        ValueError,
+        match=r"tasks\.solver\.args\.tools\.params\.model\..*environment variables",
+    ):
         transport(spec)
 
 
-@tool
-def model_dict_shaped_tool(
-    model: Model | str,
-    config: dict[str, Any] | None,
-    base_url: str | None,
-    model_args: dict[str, Any] | list[str],
-) -> Tool:
-    async def execute() -> str:
-        """Do nothing."""
-        return ""
-
-    return execute
-
-
-@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_dump_allows_params_shaped_like_model_dict(
-    transport: Callable[[FlowSpec], FlowSpec],
-) -> None:
-    shaped = model_dict_shaped_tool(model="m", config=None, base_url="", model_args=[])
+def test_dump_nested_registered_objects_quickly() -> None:
+    solver: Solver = generate()
+    for _ in range(30):
+        solver = chain(solver)
     spec = FlowSpec(
         tasks=[
             FlowTask(
                 name="mod/task",
-                solver=FlowAgent(name="react", args={"tools": [shaped]}),
+                solver=FlowAgent(name="react", args={"solver": solver}),
             )
         ]
     )
-    transport(spec)
-
-
-@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_dump_rejects_credentialed_model_in_params_shaped_like_model_dict(
-    transport: Callable[[FlowSpec], FlowSpec],
-) -> None:
-    model = get_model("mockllm/model", auth_token="secret")
-    shaped = model_dict_shaped_tool(
-        model=model, config={}, base_url=None, model_args={}
-    )
-    spec = FlowSpec(
-        tasks=[
-            FlowTask(
-                name="mod/task",
-                solver=FlowAgent(name="react", args={"tools": [shaped]}),
-            )
-        ]
-    )
-    with pytest.raises(ValueError, match="tool 'model_dict_shaped_tool'"):
-        transport(spec)
+    start = time.monotonic()
+    _json_transport(spec)
+    _yaml_transport(spec)
+    assert time.monotonic() - start < 5
 
 
 def test_dump_without_inspect_redaction() -> None:

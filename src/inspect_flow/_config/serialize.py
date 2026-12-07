@@ -7,10 +7,11 @@ from pydantic import ValidationError
 
 from inspect_flow._types.flow_types import FlowSpec, not_given
 from inspect_flow._util.pydantic_util import (
+    REDACTED_CREDENTIALS_MESSAGE,
     callable_name,
     is_nameable_callable,
     model_dump,
-    redacted_models,
+    redacted_credential_path,
     serializes_to_registry_dict,
 )
 
@@ -158,8 +159,8 @@ def _affected_fields(error: ValidationError) -> list[str]:
 
 
 def _reject_redacted_models(data: Any) -> None:
-    if found := redacted_models(data):
-        raise ValueError("\n".join(f"{path}: {error}" for path, error in found))
+    if (path := redacted_credential_path(data)) is not None:
+        raise ValueError(f"{path}: {REDACTED_CREDENTIALS_MESSAGE}")
 
 
 def _wire_fallback(obj: Any) -> Any:
