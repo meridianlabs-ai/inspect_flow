@@ -1,16 +1,13 @@
 from collections.abc import Callable
 from typing import Any
 
-from inspect_ai._util.json import jsonable_python
 from inspect_ai._util.registry import (
-    ModelDict,
     is_model_dict,
     is_registry_dict,
     is_registry_object,
     registry_info,
     registry_value,
 )
-from inspect_ai.model import Model
 from pydantic import BaseModel
 
 try:
@@ -66,27 +63,23 @@ def survives_round_trip(obj: Any) -> bool:
     return is_nameable_callable(registry_value(obj))
 
 
-def spec_value(obj: Any) -> Any:
-    # inspect's registry_value redacts a model's credentials for eval logs, but
-    # a spec dump rebuilds the model in another process, so it must keep them
-    if isinstance(obj, Model):
-        return ModelDict(
-            model=str(obj),
-            config=jsonable_python(obj.config),
-            base_url=obj.api.base_url,
-            model_args=obj.model_args,
-        )
+def redacted_model_error(obj: Any) -> str | None:
+    # inspect redacts a model's credentials when it encodes the model and when
+    # it records the params of a registered object built with one; a model
+    # rebuilt from either refuses to generate
     value = registry_value(obj)
-    # a model passed to a registered object was redacted when inspect recorded
-    # the object's params, so the rebuilt object's model could not generate
-    if is_registry_dict(value) and _has_redacted_model(value["params"]):
-        raise ValueError(
-            f"{value['type']} '{value['name']}' was created with a model whose "
-            "credentials Inspect redacts, so it cannot be rebuilt in another "
-            "process. Pass the credentials through environment variables or "
-            "FlowModel fields."
-        )
-    return value
+    if not _has_redacted_model(value):
+        return None
+    name = (
+        f"{value['type']} '{value['name']}'"
+        if is_registry_dict(value)
+        else f"model '{obj}'"
+    )
+    return (
+        f"{name} holds model credentials that Inspect redacts, so it cannot be "
+        "rebuilt in another process. Supply the credentials through environment "
+        "variables instead."
+    )
 
 
 def _has_redacted_model(value: Any) -> bool:
@@ -116,7 +109,7 @@ def serialize_fallback(obj: Any) -> Any:
 
     Uses JSON format for dicts to avoid quote escaping issues in YAML output.
     """
-    value = spec_value(obj)
+    value = registry_value(obj)
     if isinstance(value, dict):
         return value
     if callable(value):

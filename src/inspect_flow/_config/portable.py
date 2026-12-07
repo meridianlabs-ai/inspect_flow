@@ -12,6 +12,7 @@ from inspect_flow._types.flow_types import FlowSpec, FlowTask
 from inspect_flow._util.not_given import is_set
 from inspect_flow._util.pydantic_util import (
     MODEL_DUMP_ARGS,
+    redacted_model_error,
     serialize_fallback,
     serializes_to_registry_dict,
     survives_round_trip,
@@ -120,6 +121,11 @@ def validate_portable_spec(spec: FlowSpec) -> None:
     `functools.partial`, nested functions, classes, and callable objects. Any
     JSON-serializable data is portable.
 
+    A live `Model` whose credentials Inspect redacts is not portable either,
+    whether passed directly or held by a registered object such as a tool:
+    the rebuilt model would have no credentials. Supply them through
+    environment variables instead.
+
     Every field is checked, including free-form containers (`args`,
     `metadata`, `flow_metadata`, scanner params) and any inline `FlowSpec` in
     `includes` — a path string there is not loaded, so an included file's
@@ -154,6 +160,9 @@ def validate_portable_spec(spec: FlowSpec) -> None:
     violations: list[SpecViolation] = []
     _walk_early_stopping(spec, "", violations)
     _walk(spec, "", violations)
+    if not violations:
+        # the walk above has ruled out cycles, so this descent ends
+        _walk_redacted_models(spec, "", violations)
     if violations:
         raise SpecNotPortableError(violations)
 
@@ -240,6 +249,17 @@ def _offenders(value: Any, *, reinflated: bool, resolving: bool) -> list[Any]:
         # reporting the refusal here as well would blame this node for it.
         return [_REFUSED]
     return offenders
+
+
+def _walk_redacted_models(
+    value: Any, path: str, violations: list[SpecViolation]
+) -> None:
+    if isinstance(value, Model) or is_registry_object(value):
+        if (error := redacted_model_error(value)) is not None:
+            violations.append(SpecViolation(path.lstrip("."), error))
+        return
+    for segment, child in _children(value):
+        _walk_redacted_models(child, path + segment, violations)
 
 
 def _children(value: Any) -> list[tuple[str, Any]]:
