@@ -272,8 +272,23 @@ def test_transport_rejects_credentialed_model(
         ]
     )
     with pytest.raises(
-        ValueError, match=r"tasks\.solver\.args\.model\..*environment variables"
+        ValueError, match=r"tasks\[0\]\.solver\.args\.model\..*environment variables"
     ):
+        transport(spec)
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_names_first_redacted_value(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    url_only = get_model("mockllm/model", base_url="https://user:pass@example.com/v1")
+    agent = FlowAgent(
+        name="react", args={"first": url_only, "second": _credentialed_model()}
+    )
+    spec = FlowSpec(
+        tasks=[FlowTask(name="mod/task"), FlowTask(name="mod/task", solver=agent)]
+    )
+    with pytest.raises(ValueError, match=r"tasks\[1\]\.solver\.args\.first\.base_url:"):
         transport(spec)
 
 
@@ -287,7 +302,7 @@ def test_transport_rejects_credentialed_model_encoded_by_merge(
         FlowTask(solver=FlowAgent(name="react", args={"model": _credentialed_model()})),
     )
     with pytest.raises(
-        ValueError, match=r"tasks\.solver\.args\.model\..*environment variables"
+        ValueError, match=r"tasks\[0\]\.solver\.args\.model\..*environment variables"
     ):
         transport(FlowSpec(tasks=[task]))
 
@@ -298,7 +313,7 @@ def test_load_rejects_credentialed_model_in_mapping() -> None:
         FlowTask(solver=FlowAgent(name="react", args={"model": _credentialed_model()})),
     )
     data = {"tasks": [task.model_dump(mode="json", exclude_unset=True)]}
-    with pytest.raises(ValueError, match=r"tasks\.solver\.args\.model\."):
+    with pytest.raises(ValueError, match=r"tasks\[0\]\.solver\.args\.model\."):
         load_spec_data(MappingProxyType(data))
 
 
@@ -321,7 +336,7 @@ def test_transport_checks_args_as_dumped(
 
     # an excluded field is not dumped, so its model does not travel
     transport(spec(_HiddenModel(model=_credentialed_model())))
-    with pytest.raises(ValueError, match=r"tasks\.solver\.args\.value\."):
+    with pytest.raises(ValueError, match=r"tasks\[0\]\.solver\.args\.value\."):
         transport(spec(_ModelHolder(model=_credentialed_model())))
 
 
@@ -349,7 +364,7 @@ def test_dump_rejects_registered_object_with_credentialed_model(
     )
     with pytest.raises(
         ValueError,
-        match=r"tasks\.solver\.args\.tools\.params\.model\..*environment variables",
+        match=r"tasks\[0\]\.solver\.args\.tools\[0\]\.params\.model\..*environment variables",
     ):
         transport(spec)
 

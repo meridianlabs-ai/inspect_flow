@@ -73,25 +73,19 @@ REDACTED_CREDENTIALS_MESSAGE = (
 )
 
 
-def redacted_credential_path(data: Any) -> str | None:
+def redacted_credential_path(data: Any, path: str = "") -> str | None:
     # inspect writes a marker where it strips a credential from a model it
     # records, so a model rebuilt from such data refuses to generate
-    names = redacted_names(data)
-    return names[0] if names else _redacted_url_path(data, "")
-
-
-def _redacted_url_path(data: Any, path: str) -> str | None:
     if isinstance(data, str):
-        return path if is_redacted_url(data) else None
+        return path if redacted_names(data) or is_redacted_url(data) else None
     if isinstance(data, dict):
         children = [(f"{path}.{k}" if path else str(k), v) for k, v in data.items()]
     elif isinstance(data, list | tuple):
-        # paths match redacted_names, which does not index lists
-        children = [(path, v) for v in data]
+        children = [(f"{path}[{i}]", v) for i, v in enumerate(data)]
     else:
         return None
     for child_path, child in children:
-        if (found := _redacted_url_path(child, child_path)) is not None:
+        if (found := redacted_credential_path(child, child_path)) is not None:
             return found
     return None
 
