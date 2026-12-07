@@ -212,7 +212,7 @@ def test_inproc_run_with_credentialed_model_keeps_credentials_off_disk(
         tasks=[
             FlowTask(
                 name=_TASK,
-                model="mockllm/mock-llm",
+                model=model,
                 solver=FlowAgent(
                     name="credentialed_agent",
                     args={"model": model, "tools": [credentialed_tool(model)]},
@@ -229,6 +229,10 @@ def test_inproc_run_with_credentialed_model_keeps_credentials_off_disk(
     assert "credentialed_agent" in flow_yaml
     assert "secret" not in flow_yaml
     assert "user:pass" not in flow_yaml
+    shown = config(spec)
+    assert "credentialed_agent" in shown
+    assert "secret" not in shown
+    assert "user:pass" not in shown
 
 
 def test_run_dry_run_returns_result(tmp_path: Path) -> None:

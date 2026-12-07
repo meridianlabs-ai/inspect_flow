@@ -55,12 +55,14 @@ from pydantic import (
     BeforeValidator,
     Field,
     PlainSerializer,
+    SerializerFunctionWrapHandler,
     SkipValidation,
+    field_serializer,
     model_validator,
 )
 from typing_extensions import Self, override
 
-from inspect_flow._util.pydantic_util import model_dump
+from inspect_flow._util.pydantic_util import generate_config_for_log, model_dump
 
 CreateArgs: TypeAlias = Mapping[str, Any]
 LogFilter: TypeAlias = Callable[[EvalLog], bool]
@@ -687,6 +689,17 @@ class FlowTask(FlowBase, arbitrary_types_allowed=True):
         default=not_given,
         description="Optional. Metadata stored in the flow config. Not passed to the task.",
     )
+
+    @field_serializer("config", mode="wrap")
+    def _serialize_config(
+        self, config: GenerateConfig | NotGiven, handler: SerializerFunctionWrapHandler
+    ) -> Any:
+        # the task defaults merge a live model's config, request headers
+        # included, into this one; keep its credentials out of dumps, as Inspect
+        # does for the model itself
+        if isinstance(self.model, Model) and isinstance(config, GenerateConfig):
+            config = generate_config_for_log(config)
+        return handler(config)
 
     @property
     def model_name(self) -> str | None | NotGiven:

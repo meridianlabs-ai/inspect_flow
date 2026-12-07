@@ -12,7 +12,8 @@ from inspect_flow._types.flow_types import FlowSpec, FlowTask
 from inspect_flow._util.not_given import is_set
 from inspect_flow._util.pydantic_util import (
     MODEL_DUMP_ARGS,
-    redacted_model_error,
+    model_dump,
+    redacted_models,
     serialize_fallback,
     serializes_to_registry_dict,
     survives_round_trip,
@@ -161,8 +162,11 @@ def validate_portable_spec(spec: FlowSpec) -> None:
     _walk_early_stopping(spec, "", violations)
     _walk(spec, "", violations)
     if not violations:
-        # the walk above has ruled out cycles, so this descent ends
-        _walk_redacted_models(spec, "", violations)
+        # check what the venv child receives: the dump, once it is known to work
+        violations.extend(
+            SpecViolation(path, error)
+            for path, error in redacted_models(model_dump(spec))
+        )
     if violations:
         raise SpecNotPortableError(violations)
 
@@ -249,17 +253,6 @@ def _offenders(value: Any, *, reinflated: bool, resolving: bool) -> list[Any]:
         # reporting the refusal here as well would blame this node for it.
         return [_REFUSED]
     return offenders
-
-
-def _walk_redacted_models(
-    value: Any, path: str, violations: list[SpecViolation]
-) -> None:
-    if isinstance(value, Model) or is_registry_object(value):
-        if (error := redacted_model_error(value)) is not None:
-            violations.append(SpecViolation(path.lstrip("."), error))
-        return
-    for segment, child in _children(value):
-        _walk_redacted_models(child, path + segment, violations)
 
 
 def _children(value: Any) -> list[tuple[str, Any]]:

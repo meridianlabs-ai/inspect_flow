@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -12,13 +13,20 @@ from inspect_ai import Task
 from inspect_ai.model import GenerateConfig, Model, get_model
 from inspect_ai.tool import Tool, think, tool
 from inspect_ai.util import CheckpointConfig, Manual
-from inspect_flow import FlowAgent, FlowModel, FlowOptions, FlowSpec, FlowTask
+from inspect_flow import (
+    FlowAgent,
+    FlowModel,
+    FlowOptions,
+    FlowSpec,
+    FlowTask,
+    merge,
+)
 from inspect_flow._config.portable import validate_portable_spec
 from inspect_flow._config.write import config_to_yaml
 from inspect_flow._runner.instantiate import instantiate_tasks
 from inspect_flow._types.flow_types import not_given
 from inspect_flow.api import dump_spec, load_spec, load_spec_data
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from tests.local_eval.src.local_eval.noop import noop, sleep_for_solver
 
@@ -262,6 +270,42 @@ def test_transport_rejects_credentialed_model(
     )
     with pytest.raises(ValueError, match="model 'mockllm/model'.*environment"):
         transport(spec)
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_credentialed_model_encoded_by_merge(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    # merge encodes the live model in args as Inspect's redacted model dict
+    task = merge(
+        FlowTask(name="mod/task"),
+        FlowTask(solver=FlowAgent(name="react", args={"model": _credentialed_model()})),
+    )
+    with pytest.raises(ValueError, match="model 'mockllm/model'.*environment"):
+        transport(FlowSpec(tasks=[task]))
+
+
+@dataclass
+class _ModelHolder:
+    model: Model
+
+
+class _HiddenModel(BaseModel, arbitrary_types_allowed=True):
+    model: Model = Field(exclude=True)
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_checks_args_as_dumped(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    def spec(value: object) -> FlowSpec:
+        agent = FlowAgent(name="react", args={"value": value})
+        return FlowSpec(tasks=[FlowTask(name="mod/task", solver=agent)])
+
+    # an excluded field is not dumped, so its model does not travel
+    transport(spec(_HiddenModel(model=_credentialed_model())))
+    with pytest.raises(ValueError, match="model 'mockllm/model'"):
+        transport(spec(_ModelHolder(model=_credentialed_model())))
 
 
 @tool

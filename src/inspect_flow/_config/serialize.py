@@ -10,7 +10,7 @@ from inspect_flow._util.pydantic_util import (
     callable_name,
     is_nameable_callable,
     model_dump,
-    redacted_model_error,
+    redacted_models,
     serializes_to_registry_dict,
 )
 
@@ -63,7 +63,8 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
             position instead follows the data-coercion rule above and reloads
             as plain data), a non-finite float, or a `NotGiven` sentinel in an
             untyped mapping (including a user value of that exact shape, which
-            is indistinguishable on the wire).
+            is indistinguishable on the wire), or a model whose credentials
+            Inspect redacted, passed directly or held by a registered object.
     """
     # JSON-mode serialization silently degrades non-finite floats (kept in
     # FlowBase fields, nulled in untyped mappings, dropped entirely by nested
@@ -86,6 +87,7 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     # invariant on the exact returned value (the earlier walks inspect
     # intermediate forms, whose serialization pydantic may change)
     _reject_invalid_wire_data(canonical, path="")
+    _reject_redacted_models(canonical)
     return canonical
 
 
@@ -108,10 +110,12 @@ def load_spec_data(data: Mapping[str, Any]) -> FlowSpec:
         The reconstructed flow spec.
 
     Raises:
-        ValueError: If the data contains a `NotGiven` sentinel or a non-finite
-            float, or fails spec validation.
+        ValueError: If the data contains a `NotGiven` sentinel, a non-finite
+            float or a model whose credentials Inspect redacted, or fails spec
+            validation.
     """
     _reject_invalid_wire_data(data, path="")
+    _reject_redacted_models(data)
     spec = FlowSpec.model_validate(data, extra="forbid")
     # pydantic coerces numeric strings, so a value like "1e999" only becomes a
     # non-finite float after validation; check the validated values as well
@@ -152,9 +156,12 @@ def _affected_fields(error: ValidationError) -> list[str]:
     return sorted(fields)
 
 
+def _reject_redacted_models(data: Any) -> None:
+    if found := redacted_models(data):
+        raise ValueError("\n".join(f"{path}: {error}" for path, error in found))
+
+
 def _wire_fallback(obj: Any) -> Any:
-    if (error := redacted_model_error(obj)) is not None:
-        raise ValueError(error)
     if serializes_to_registry_dict(obj):
         return registry_value(obj)
     # only a registered callable has a reconstructable reference (its registry

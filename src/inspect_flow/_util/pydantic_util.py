@@ -8,10 +8,12 @@ from inspect_ai._util.registry import (
     registry_info,
     registry_value,
 )
+from inspect_ai.model import GenerateConfig
 from pydantic import BaseModel
 
 try:
     from inspect_ai._util.redact import is_redacted_url, redacted_names
+    from inspect_ai.model._generate_config import generate_config_for_log
 except ImportError:  # inspect-ai < 0.3.295 records models unredacted
 
     def is_redacted_url(url: str | None) -> bool:
@@ -19,6 +21,9 @@ except ImportError:  # inspect-ai < 0.3.295 records models unredacted
 
     def redacted_names(value: Any, _name: str = "") -> list[str]:
         return []
+
+    def generate_config_for_log(config: GenerateConfig) -> GenerateConfig:
+        return config
 
 
 def callable_name(value: Callable[..., Any]) -> str:
@@ -63,29 +68,44 @@ def survives_round_trip(obj: Any) -> bool:
     return is_nameable_callable(registry_value(obj))
 
 
-def redacted_model_error(obj: Any) -> str | None:
-    # inspect redacts a model's credentials when it encodes the model and when
-    # it records the params of a registered object built with one; a model
-    # rebuilt from either refuses to generate
-    value = registry_value(obj)
-    if not _has_redacted_model(value):
-        return None
-    name = (
-        f"{value['type']} '{value['name']}'"
-        if is_registry_dict(value)
-        else f"model '{obj}'"
-    )
-    return (
-        f"{name} holds model credentials that Inspect redacts, so it cannot be "
-        "rebuilt in another process. Supply the credentials through environment "
-        "variables instead."
-    )
+def redacted_models(data: Any, path: str = "") -> list[tuple[str, str]]:
+    # inspect redacts a model's credentials when it encodes the model, and when
+    # it records the params of a registered object built with one, so a model
+    # rebuilt from such dumped data refuses to generate
+    if is_registry_dict(data):
+        if not redacted_models(data["params"]):
+            return []
+        name = f"{data['type']} '{data['name']}'"
+    elif _is_redacted_model_dict(data):
+        name = f"model '{data['model']}'"
+    elif isinstance(data, dict):
+        return [
+            found
+            for key, value in data.items()
+            for found in redacted_models(value, f"{path}.{key}" if path else str(key))
+        ]
+    elif isinstance(data, list | tuple):
+        return [
+            found
+            for index, value in enumerate(data)
+            for found in redacted_models(value, f"{path}[{index}]")
+        ]
+    else:
+        return []
+    return [
+        (
+            path,
+            f"{name} holds model credentials that Inspect redacts, so it cannot "
+            "be rebuilt in another process. Supply the credentials through "
+            "environment variables instead.",
+        )
+    ]
 
 
-def _has_redacted_model(value: Any) -> bool:
+def _is_redacted_model_dict(value: Any) -> bool:
     # is_model_dict checks only the keys, which ordinary factory params can
-    # share, so a mapping without redactions is still searched as params
-    if (
+    # share, so the value types are checked too
+    return bool(
         is_model_dict(value)
         and isinstance(value["config"], dict)
         and isinstance(value["base_url"], str | None)
@@ -95,13 +115,7 @@ def _has_redacted_model(value: Any) -> bool:
             or is_redacted_url(value["base_url"])
             or redacted_names(value["model_args"])
         )
-    ):
-        return True
-    if isinstance(value, dict):
-        return any(_has_redacted_model(v) for v in value.values())
-    if isinstance(value, list | tuple):
-        return any(_has_redacted_model(v) for v in value)
-    return False
+    )
 
 
 def serialize_fallback(obj: Any) -> Any:
