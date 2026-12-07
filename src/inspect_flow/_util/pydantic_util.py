@@ -2,8 +2,11 @@ from collections.abc import Callable
 from typing import Any
 
 from inspect_ai._util.json import jsonable_python
+from inspect_ai._util.redact import is_redacted_url, redacted_names
 from inspect_ai._util.registry import (
     ModelDict,
+    is_model_dict,
+    is_registry_dict,
     is_registry_object,
     registry_info,
     registry_value,
@@ -64,7 +67,32 @@ def spec_value(obj: Any) -> Any:
             base_url=obj.api.base_url,
             model_args=obj.model_args,
         )
-    return registry_value(obj)
+    value = registry_value(obj)
+    # a model passed to a registered object was redacted when inspect recorded
+    # the object's params, so the rebuilt object's model could not generate
+    if is_registry_dict(value) and _has_redacted_model(value["params"]):
+        raise ValueError(
+            f"{value['type']} '{value['name']}' was created with a model whose "
+            "credentials Inspect redacts, so it cannot be rebuilt in another "
+            "process. Pass the credentials through environment variables or "
+            "FlowModel fields."
+        )
+    return value
+
+
+def _has_redacted_model(value: Any) -> bool:
+    if is_model_dict(value):
+        headers = value["config"].get("extra_headers")
+        return bool(
+            redacted_names(headers)
+            or is_redacted_url(value["base_url"])
+            or redacted_names(value["model_args"])
+        )
+    if isinstance(value, dict):
+        return any(_has_redacted_model(v) for v in value.values())
+    if isinstance(value, list | tuple):
+        return any(_has_redacted_model(v) for v in value)
+    return False
 
 
 def serialize_fallback(obj: Any) -> Any:

@@ -10,7 +10,7 @@ import yaml
 from inspect_ai import Task
 from inspect_ai.agent import Agent, AgentState, agent
 from inspect_ai.model import GenerateConfig, Model, get_model
-from inspect_ai.tool import think
+from inspect_ai.tool import Tool, think, tool
 from inspect_ai.util import CheckpointConfig, Manual
 from inspect_flow import FlowAgent, FlowModel, FlowOptions, FlowSpec, FlowTask
 from inspect_flow._config.write import config_to_yaml
@@ -275,6 +275,32 @@ def test_round_trip_keeps_live_model_credentials(
     assert rebuilt.model_args == {"auth_token": "secret"}
     # a model rebuilt from redacted credentials refuses to generate
     asyncio.run(rebuilt.generate("hello"))
+
+
+@tool
+def model_tool(model: Model) -> Tool:
+    async def execute() -> str:
+        """Ask the model."""
+        return (await model.generate("hello")).completion
+
+    return execute
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_dump_rejects_registered_object_with_credentialed_model(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    model = get_model("mockllm/model", auth_token="secret")
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"tools": [model_tool(model)]}),
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="tool 'model_tool'.*FlowModel fields"):
+        transport(spec)
 
 
 def test_dump_rejects_live_model():
