@@ -2,7 +2,6 @@ from collections.abc import Callable
 from typing import Any
 
 from inspect_ai._util.json import jsonable_python
-from inspect_ai._util.redact import is_redacted_url, redacted_names
 from inspect_ai._util.registry import (
     ModelDict,
     is_model_dict,
@@ -13,6 +12,16 @@ from inspect_ai._util.registry import (
 )
 from inspect_ai.model import Model
 from pydantic import BaseModel
+
+try:
+    from inspect_ai._util.redact import is_redacted_url, redacted_names
+except ImportError:  # inspect-ai < 0.3.295 records models unredacted
+
+    def is_redacted_url(url: str | None) -> bool:
+        return False
+
+    def redacted_names(value: Any, _name: str = "") -> list[str]:
+        return []
 
 
 def callable_name(value: Callable[..., Any]) -> str:
@@ -81,7 +90,13 @@ def spec_value(obj: Any) -> Any:
 
 
 def _has_redacted_model(value: Any) -> bool:
-    if is_model_dict(value):
+    # is_model_dict checks only the keys, which ordinary factory params can share
+    if (
+        is_model_dict(value)
+        and isinstance(value["config"], dict)
+        and isinstance(value["base_url"], str | None)
+        and isinstance(value["model_args"], dict)
+    ):
         headers = value["config"].get("extra_headers")
         return bool(
             redacted_names(headers)

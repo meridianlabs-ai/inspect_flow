@@ -2,6 +2,8 @@ import asyncio
 import functools
 import json
 import os
+import subprocess
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -301,6 +303,53 @@ def test_dump_rejects_registered_object_with_credentialed_model(
     )
     with pytest.raises(ValueError, match="tool 'model_tool'.*FlowModel fields"):
         transport(spec)
+
+
+@tool
+def model_dict_shaped_tool(
+    model: str, config: dict[str, Any] | None, base_url: str, model_args: list[str]
+) -> Tool:
+    async def execute() -> str:
+        """Do nothing."""
+        return ""
+
+    return execute
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_dump_allows_params_shaped_like_model_dict(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    shaped = model_dict_shaped_tool(model="m", config=None, base_url="", model_args=[])
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"tools": [shaped]}),
+            )
+        ]
+    )
+    transport(spec)
+
+
+def test_dump_without_inspect_redaction() -> None:
+    # inspect-ai before 0.3.295 has no redaction module: flow must still import
+    # and dump a spec. Hide the module from flow's import only, since this
+    # inspect-ai needs it.
+    script = """
+import sys
+import inspect_ai._util.redact as redact
+sys.modules["inspect_ai._util.redact"] = None
+from inspect_flow.api import dump_spec
+sys.modules["inspect_ai._util.redact"] = redact
+from inspect_ai.model import get_model
+from inspect_flow import FlowAgent, FlowSpec, FlowTask
+from tests.test_serialize import model_tool
+tool = model_tool(get_model("mockllm/model", auth_token="secret"))
+agent = FlowAgent(name="react", args={"tools": [tool]})
+dump_spec(FlowSpec(tasks=[FlowTask(name="mod/task", solver=agent)]))
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_dump_rejects_live_model():
