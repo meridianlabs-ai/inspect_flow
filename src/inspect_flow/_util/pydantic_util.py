@@ -72,12 +72,12 @@ def redacted_models(data: Any, path: str = "") -> list[tuple[str, str]]:
     # inspect redacts a model's credentials when it encodes the model, and when
     # it records the params of a registered object built with one, so a model
     # rebuilt from such dumped data refuses to generate
-    if is_registry_dict(data):
-        if not redacted_models(data["params"]):
-            return []
-        name = f"{data['type']} '{data['name']}'"
-    elif _is_redacted_model_dict(data):
+    if _is_redacted_model_dict(data):
         name = f"model '{data['model']}'"
+    # a factory's params can also look like a registry dict, so one whose
+    # params hold no redacted model is still searched as an ordinary dict
+    elif is_registry_dict(data) and redacted_models(data["params"]):
+        name = f"{data['type']} '{data['name']}'"
     elif isinstance(data, dict):
         return [
             found

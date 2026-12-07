@@ -115,8 +115,9 @@ def load_spec_data(data: Mapping[str, Any]) -> FlowSpec:
             validation.
     """
     _reject_invalid_wire_data(data, path="")
-    _reject_redacted_models(data)
     spec = FlowSpec.model_validate(data, extra="forbid")
+    # checked after validation, which normalizes any Mapping into plain dicts
+    _reject_redacted_models(model_dump(spec))
     # pydantic coerces numeric strings, so a value like "1e999" only becomes a
     # non-finite float after validation; check the validated values as well
     _reject_invalid_wire_data(model_dump(spec, mode="python"), path="")

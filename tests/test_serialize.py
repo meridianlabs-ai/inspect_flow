@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -283,6 +284,39 @@ def test_transport_rejects_credentialed_model_encoded_by_merge(
     )
     with pytest.raises(ValueError, match="model 'mockllm/model'.*environment"):
         transport(FlowSpec(tasks=[task]))
+
+
+def test_load_rejects_credentialed_model_in_mapping() -> None:
+    task = merge(
+        FlowTask(name="mod/task"),
+        FlowTask(solver=FlowAgent(name="react", args={"model": _credentialed_model()})),
+    )
+    data = {"tasks": [task.model_dump(mode="json", exclude_unset=True)]}
+    with pytest.raises(ValueError, match="model 'mockllm/model'"):
+        load_spec_data(MappingProxyType(data))
+
+
+@tool
+def registry_shaped_tool(
+    type: str, name: str, params: dict[str, Any], model: Model
+) -> Tool:
+    async def execute() -> str:
+        """Do nothing."""
+        return ""
+
+    return execute
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_searches_params_shaped_like_registry_dict(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    shaped = registry_shaped_tool(
+        type="tool", name="t", params={}, model=_credentialed_model()
+    )
+    agent = FlowAgent(name="react", args={"tools": [shaped]})
+    with pytest.raises(ValueError, match="tool 'registry_shaped_tool'"):
+        transport(FlowSpec(tasks=[FlowTask(name="mod/task", solver=agent)]))
 
 
 @dataclass
