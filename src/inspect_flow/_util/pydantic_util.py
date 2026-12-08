@@ -170,9 +170,13 @@ def base_url_for_dump(base_url: Any) -> Any:
 
 
 def model_args_for_dump(model_args: Any) -> Any:
-    if isinstance(model_args, dict) and model_args:
-        return model_args_for_log(model_args, as_plain=lambda args: args)
-    return model_args
+    if not isinstance(model_args, dict) or not model_args:
+        return model_args
+    redacted = model_args_for_log(model_args, as_plain=lambda args: args)
+    # a callable factory such as get_model takes the base URL as an arg
+    if "base_url" in redacted:
+        redacted["base_url"] = base_url_for_dump(redacted["base_url"])
+    return redacted
 
 
 def model_dump(obj: BaseModel, redact: bool = False, **kwargs: Any) -> dict[str, Any]:

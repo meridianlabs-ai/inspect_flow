@@ -275,6 +275,35 @@ def test_inproc_run_with_credentialed_flow_model_keeps_credentials_off_disk(
                     )
                 },
             ),
+            # a callable factory takes the base URL as an arg
+            FlowTask(
+                name=_TASK,
+                model=FlowModel(
+                    factory=FlowFactory(
+                        get_model,
+                        model="mockllm/model",
+                        base_url="https://u:secret-factory-url@factory.example.com",
+                    )
+                ),
+                model_roles={
+                    "judge": FlowModel(
+                        factory=get_model,
+                        model_args={
+                            "model": "mockllm/model",
+                            "base_url": "https://u:secret-role-url@role.example.com",
+                        },
+                    ),
+                    "graders": [
+                        FlowModel(
+                            factory=FlowFactory(
+                                get_model,
+                                model="mockllm/model",
+                                base_url="https://u:secret-list@list.example.com",
+                            )
+                        )
+                    ],
+                },
+            ),
         ],
     )
 
