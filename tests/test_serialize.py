@@ -453,6 +453,16 @@ def test_dump_rejects_model_args_inspect_leaves_out(task: FlowTask, names: str) 
     assert "secret" not in config_to_yaml(spec)
 
 
+def test_dump_rejects_model_args_inspect_leaves_out_after_revalidation() -> None:
+    # an update skips validation, so the model is a dict until dump_spec
+    # revalidates it
+    task = FlowTask(name="mod/task").model_copy(
+        update={"model": {"name": "bedrock/model", "model_args": _AWS_KEYS}}
+    )
+    with pytest.raises(ValueError, match="aws_access_key_id, aws_secret_access_key"):
+        dump_spec(FlowSpec(tasks=[task]))
+
+
 def test_venv_transport_keeps_flow_model_credentials() -> None:
     spec = FlowSpec(
         tasks=[

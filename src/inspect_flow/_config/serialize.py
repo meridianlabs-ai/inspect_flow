@@ -91,7 +91,9 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     # re-validation itself coerces (e.g. an unvalidated "1e999" becomes inf),
     # so check the verified values as well — symmetric with load_spec_data
     _reject_invalid_wire_data(model_dump(verified, mode="python"), path="")
-    canonical = model_dump(verified, redact=True, fallback=_wire_fallback)
+    canonical = model_dump(
+        verified, redact=True, portable=True, fallback=_wire_fallback
+    )
     # invariant on the exact returned value (the earlier walks inspect
     # intermediate forms, whose serialization pydantic may change)
     _reject_invalid_wire_data(canonical, path="")
