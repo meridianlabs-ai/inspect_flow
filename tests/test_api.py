@@ -4,10 +4,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from inspect_ai.agent import Agent, AgentState, agent
+from inspect_ai.model import GenerateConfig, Model, get_model
+from inspect_ai.tool import Tool, tool
 from inspect_flow._api import api as api_module
 from inspect_flow._launcher.launch import CheckLaunchResult
 from inspect_flow._runner.run import LaunchResult
-from inspect_flow._types.flow_types import FlowSpec, FlowTask, not_given
+from inspect_flow._types.flow_types import FlowAgent, FlowSpec, FlowTask, not_given
 from inspect_flow._util.data import LAST_LOG_DIR_KEY, read_data
 from inspect_flow.api import RunResult, check, config, init, load_spec, run, store_get
 
@@ -171,6 +174,65 @@ def test_run_returns_result(tmp_path: Path) -> None:
     assert result.logs[0].status == "success"
     assert Path(result.log_dir).is_absolute()
     assert Path(result.log_dir).name == "logs"
+
+
+@tool
+def credentialed_tool(model: Model) -> Tool:
+    async def execute() -> str:
+        """Ask the model."""
+        return (await model.generate("hello")).completion
+
+    return execute
+
+
+@agent
+def credentialed_agent(model: Model, tools: list[Tool]) -> Agent:
+    async def execute(state: AgentState) -> AgentState:
+        await model.generate("hello")
+        for t in tools:
+            await t()
+        return state
+
+    return execute
+
+
+def test_inproc_run_with_credentialed_model_keeps_credentials_off_disk(
+    tmp_path: Path,
+) -> None:
+    model = get_model(
+        "mockllm/model",
+        base_url="https://user:pass@example.com/v1",
+        config=GenerateConfig(extra_headers={"Authorization": "Bearer secret"}),
+        auth_token="secret",
+    )
+    log_dir = tmp_path / "logs"
+    spec = FlowSpec(
+        log_dir=str(log_dir),
+        store="none",
+        tasks=[
+            FlowTask(
+                name=_TASK,
+                model=model,
+                solver=FlowAgent(
+                    name="credentialed_agent",
+                    args={"model": model, "tools": [credentialed_tool(model)]},
+                ),
+            )
+        ],
+    )
+
+    result = run(spec=spec, base_dir=".")
+
+    assert result.success
+    assert result.logs[0].status == "success"
+    flow_yaml = (log_dir / "flow.yaml").read_text()
+    assert "credentialed_agent" in flow_yaml
+    assert "secret" not in flow_yaml
+    assert "user:pass" not in flow_yaml
+    shown = config(spec)
+    assert "credentialed_agent" in shown
+    assert "secret" not in shown
+    assert "user:pass" not in shown
 
 
 def test_run_dry_run_returns_result(tmp_path: Path) -> None:

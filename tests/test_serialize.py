@@ -1,19 +1,35 @@
 import functools
 import json
 import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 import pytest
 import yaml
 from inspect_ai import Task
-from inspect_ai.model import GenerateConfig, get_model
-from inspect_ai.tool import think
+from inspect_ai.model import GenerateConfig, Model, get_model
+from inspect_ai.solver import Solver, chain, generate
+from inspect_ai.tool import Tool, think, tool
 from inspect_ai.util import CheckpointConfig, Manual
-from inspect_flow import FlowAgent, FlowModel, FlowOptions, FlowSpec, FlowTask
+from inspect_flow import (
+    FlowAgent,
+    FlowModel,
+    FlowOptions,
+    FlowSpec,
+    FlowTask,
+    merge,
+)
+from inspect_flow._config.portable import validate_portable_spec
+from inspect_flow._config.write import config_to_yaml
 from inspect_flow._runner.instantiate import instantiate_tasks
 from inspect_flow._types.flow_types import not_given
 from inspect_flow.api import dump_spec, load_spec, load_spec_data
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from tests.local_eval.src.local_eval.noop import noop, sleep_for_solver
 
@@ -221,6 +237,174 @@ def test_dump_encodes_registry_object_in_args():
     tool = data["tasks"][0]["solver"]["args"]["tools"][0]
     assert tool["name"] == "think"
     assert load_spec_data(data) == load_spec_data(json.loads(json.dumps(data)))
+
+
+def _json_transport(spec: FlowSpec) -> FlowSpec:
+    return load_spec_data(json.loads(json.dumps(dump_spec(spec))))
+
+
+def _yaml_transport(spec: FlowSpec) -> FlowSpec:
+    # what a venv run does: check the spec, write flow.yaml, then validate it
+    # in the child
+    validate_portable_spec(spec)
+    return FlowSpec.model_validate(yaml.safe_load(config_to_yaml(spec)))
+
+
+def _credentialed_model() -> Model:
+    return get_model(
+        "mockllm/model",
+        base_url="https://user:pass@example.com/v1",
+        config=GenerateConfig(extra_headers={"Authorization": "Bearer secret"}),
+        auth_token="secret",
+    )
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_credentialed_model(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"model": _credentialed_model()}),
+            )
+        ]
+    )
+    with pytest.raises(
+        ValueError, match=r"tasks\[0\]\.solver\.args\.model\..*environment variables"
+    ):
+        transport(spec)
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_names_first_redacted_value(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    url_only = get_model("mockllm/model", base_url="https://user:pass@example.com/v1")
+    agent = FlowAgent(
+        name="react", args={"first": url_only, "second": _credentialed_model()}
+    )
+    spec = FlowSpec(
+        tasks=[FlowTask(name="mod/task"), FlowTask(name="mod/task", solver=agent)]
+    )
+    with pytest.raises(ValueError, match=r"tasks\[1\]\.solver\.args\.first\.base_url:"):
+        transport(spec)
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_credentialed_model_encoded_by_merge(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    # merge encodes the live model in args as Inspect's redacted model dict
+    task = merge(
+        FlowTask(name="mod/task"),
+        FlowTask(solver=FlowAgent(name="react", args={"model": _credentialed_model()})),
+    )
+    with pytest.raises(
+        ValueError, match=r"tasks\[0\]\.solver\.args\.model\..*environment variables"
+    ):
+        transport(FlowSpec(tasks=[task]))
+
+
+def test_load_rejects_credentialed_model_in_mapping() -> None:
+    task = merge(
+        FlowTask(name="mod/task"),
+        FlowTask(solver=FlowAgent(name="react", args={"model": _credentialed_model()})),
+    )
+    data = {"tasks": [task.model_dump(mode="json", exclude_unset=True)]}
+    with pytest.raises(ValueError, match=r"tasks\[0\]\.solver\.args\.model\."):
+        load_spec_data(MappingProxyType(data))
+
+
+@dataclass
+class _ModelHolder:
+    model: Model
+
+
+class _HiddenModel(BaseModel, arbitrary_types_allowed=True):
+    model: Model = Field(exclude=True)
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_checks_args_as_dumped(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    def spec(value: object) -> FlowSpec:
+        agent = FlowAgent(name="react", args={"value": value})
+        return FlowSpec(tasks=[FlowTask(name="mod/task", solver=agent)])
+
+    # an excluded field is not dumped, so its model does not travel
+    transport(spec(_HiddenModel(model=_credentialed_model())))
+    with pytest.raises(ValueError, match=r"tasks\[0\]\.solver\.args\.value\."):
+        transport(spec(_ModelHolder(model=_credentialed_model())))
+
+
+@tool
+def model_tool(model: Model) -> Tool:
+    async def execute() -> str:
+        """Ask the model."""
+        return (await model.generate("hello")).completion
+
+    return execute
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_dump_rejects_registered_object_with_credentialed_model(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    model = get_model("mockllm/model", auth_token="secret")
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"tools": [model_tool(model)]}),
+            )
+        ]
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"tasks\[0\]\.solver\.args\.tools\[0\]\.params\.model\..*environment variables",
+    ):
+        transport(spec)
+
+
+def test_dump_nested_registered_objects_quickly() -> None:
+    solver: Solver = generate()
+    for _ in range(30):
+        solver = chain(solver)
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"solver": solver}),
+            )
+        ]
+    )
+    start = time.monotonic()
+    _json_transport(spec)
+    _yaml_transport(spec)
+    assert time.monotonic() - start < 5
+
+
+def test_dump_without_inspect_redaction() -> None:
+    # inspect-ai before 0.3.295 has no redaction module: flow must still import
+    # and dump a spec. Hide the module from flow's import only, since this
+    # inspect-ai needs it.
+    script = """
+import sys
+import inspect_ai._util.redact as redact
+sys.modules["inspect_ai._util.redact"] = None
+from inspect_flow.api import dump_spec
+sys.modules["inspect_ai._util.redact"] = redact
+from inspect_ai.model import get_model
+from inspect_flow import FlowAgent, FlowSpec, FlowTask
+from tests.test_serialize import model_tool
+tool = model_tool(get_model("mockllm/model", auth_token="secret"))
+agent = FlowAgent(name="react", args={"tools": [tool]})
+dump_spec(FlowSpec(tasks=[FlowTask(name="mod/task", solver=agent)]))
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_dump_rejects_live_model():

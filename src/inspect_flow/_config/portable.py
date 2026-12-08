@@ -12,6 +12,9 @@ from inspect_flow._types.flow_types import FlowSpec, FlowTask
 from inspect_flow._util.not_given import is_set
 from inspect_flow._util.pydantic_util import (
     MODEL_DUMP_ARGS,
+    REDACTED_CREDENTIALS_MESSAGE,
+    model_dump,
+    redacted_credential_path,
     serialize_fallback,
     serializes_to_registry_dict,
     survives_round_trip,
@@ -120,6 +123,11 @@ def validate_portable_spec(spec: FlowSpec) -> None:
     `functools.partial`, nested functions, classes, and callable objects. Any
     JSON-serializable data is portable.
 
+    A live `Model` whose credentials Inspect redacts is not portable either,
+    whether passed directly or held by a registered object such as a tool:
+    the rebuilt model would have no credentials. Supply them through
+    environment variables instead.
+
     Every field is checked, including free-form containers (`args`,
     `metadata`, `flow_metadata`, scanner params) and any inline `FlowSpec` in
     `includes` — a path string there is not loaded, so an included file's
@@ -154,6 +162,10 @@ def validate_portable_spec(spec: FlowSpec) -> None:
     violations: list[SpecViolation] = []
     _walk_early_stopping(spec, "", violations)
     _walk(spec, "", violations)
+    if not violations:
+        # check what the venv child receives: the dump, once it is known to work
+        if (path := redacted_credential_path(model_dump(spec))) is not None:
+            violations.append(SpecViolation(path, REDACTED_CREDENTIALS_MESSAGE))
     if violations:
         raise SpecNotPortableError(violations)
 

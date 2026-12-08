@@ -7,9 +7,11 @@ from pydantic import ValidationError
 
 from inspect_flow._types.flow_types import FlowSpec, not_given
 from inspect_flow._util.pydantic_util import (
+    REDACTED_CREDENTIALS_MESSAGE,
     callable_name,
     is_nameable_callable,
     model_dump,
+    redacted_credential_path,
     serializes_to_registry_dict,
 )
 
@@ -62,7 +64,8 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
             position instead follows the data-coercion rule above and reloads
             as plain data), a non-finite float, or a `NotGiven` sentinel in an
             untyped mapping (including a user value of that exact shape, which
-            is indistinguishable on the wire).
+            is indistinguishable on the wire), or a model whose credentials
+            Inspect redacted, passed directly or held by a registered object.
     """
     # JSON-mode serialization silently degrades non-finite floats (kept in
     # FlowBase fields, nulled in untyped mappings, dropped entirely by nested
@@ -85,6 +88,7 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     # invariant on the exact returned value (the earlier walks inspect
     # intermediate forms, whose serialization pydantic may change)
     _reject_invalid_wire_data(canonical, path="")
+    _reject_redacted_models(canonical)
     return canonical
 
 
@@ -107,11 +111,14 @@ def load_spec_data(data: Mapping[str, Any]) -> FlowSpec:
         The reconstructed flow spec.
 
     Raises:
-        ValueError: If the data contains a `NotGiven` sentinel or a non-finite
-            float, or fails spec validation.
+        ValueError: If the data contains a `NotGiven` sentinel, a non-finite
+            float or a model whose credentials Inspect redacted, or fails spec
+            validation.
     """
     _reject_invalid_wire_data(data, path="")
     spec = FlowSpec.model_validate(data, extra="forbid")
+    # checked after validation, which normalizes any Mapping into plain dicts
+    _reject_redacted_models(model_dump(spec))
     # pydantic coerces numeric strings, so a value like "1e999" only becomes a
     # non-finite float after validation; check the validated values as well
     _reject_invalid_wire_data(model_dump(spec, mode="python"), path="")
@@ -149,6 +156,11 @@ def _affected_fields(error: ValidationError) -> list[str]:
         index = next((p for p in loc if isinstance(p, int)), None)
         fields.add(f"{loc[0]}[{index}]" if index is not None else str(loc[0]))
     return sorted(fields)
+
+
+def _reject_redacted_models(data: Any) -> None:
+    if (path := redacted_credential_path(data)) is not None:
+        raise ValueError(f"{path}: {REDACTED_CREDENTIALS_MESSAGE}")
 
 
 def _wire_fallback(obj: Any) -> Any:

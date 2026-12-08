@@ -1,8 +1,27 @@
 from collections.abc import Callable
 from typing import Any
 
-from inspect_ai._util.registry import is_registry_object, registry_info, registry_value
+from inspect_ai._util.registry import (
+    is_registry_object,
+    registry_info,
+    registry_value,
+)
+from inspect_ai.model import GenerateConfig
 from pydantic import BaseModel
+
+try:
+    from inspect_ai._util.redact import is_redacted_url, redacted_names
+    from inspect_ai.model._generate_config import generate_config_for_log
+except ImportError:  # inspect-ai < 0.3.295 records models unredacted
+
+    def is_redacted_url(url: str | None) -> bool:
+        return False
+
+    def redacted_names(value: Any, _name: str = "") -> list[str]:
+        return []
+
+    def generate_config_for_log(config: GenerateConfig) -> GenerateConfig:
+        return config
 
 
 def callable_name(value: Callable[..., Any]) -> str:
@@ -45,6 +64,30 @@ def survives_round_trip(obj: Any) -> bool:
     for the values that survive only in re-inflated positions.
     """
     return is_nameable_callable(registry_value(obj))
+
+
+REDACTED_CREDENTIALS_MESSAGE = (
+    "Inspect redacted a model credential here, so the model cannot be rebuilt "
+    "in another process. Supply the credentials through environment variables "
+    "instead."
+)
+
+
+def redacted_credential_path(data: Any, path: str = "") -> str | None:
+    # inspect writes a marker where it strips a credential from a model it
+    # records, so a model rebuilt from such data refuses to generate
+    if isinstance(data, str):
+        return path if redacted_names(data) or is_redacted_url(data) else None
+    if isinstance(data, dict):
+        children = [(f"{path}.{k}" if path else str(k), v) for k, v in data.items()]
+    elif isinstance(data, list | tuple):
+        children = [(f"{path}[{i}]", v) for i, v in enumerate(data)]
+    else:
+        return None
+    for child_path, child in children:
+        if (found := redacted_credential_path(child, child_path)) is not None:
+            return found
+    return None
 
 
 def serialize_fallback(obj: Any) -> Any:
