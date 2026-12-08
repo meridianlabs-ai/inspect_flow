@@ -278,6 +278,19 @@ def test_transport_rejects_credentialed_model(
 
 
 @pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_omitted_aws_model_arg(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    def spec(region: str | None) -> FlowSpec:
+        grader = get_model("mockllm/model", aws_region=region)
+        return FlowSpec(tasks=[FlowTask(name="mod/task", args={"grader": grader})])
+
+    transport(spec(None))
+    with pytest.raises(ValueError, match="aws_region.*environment"):
+        transport(spec("eu-west-2"))
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
 def test_transport_names_first_redacted_value(
     transport: Callable[[FlowSpec], FlowSpec],
 ) -> None:

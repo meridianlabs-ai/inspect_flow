@@ -5,6 +5,7 @@ from typing import Any
 from inspect_ai._util.registry import registry_value
 from pydantic import ValidationError
 
+from inspect_flow._config.portable import _dump_for_transport
 from inspect_flow._types.flow_types import FlowSpec, not_given
 from inspect_flow._util.pydantic_util import (
     REDACTED_CREDENTIALS_MESSAGE,
@@ -65,7 +66,8 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
             as plain data), a non-finite float, or a `NotGiven` sentinel in an
             untyped mapping (including a user value of that exact shape, which
             is indistinguishable on the wire), or a model whose credentials
-            Inspect redacted, passed directly or held by a registered object.
+            Inspect redacted, passed directly or held by a registered object. Also
+            raised if Inspect omits an explicitly set AWS arg from a live model.
     """
     # JSON-mode serialization silently degrades non-finite floats (kept in
     # FlowBase fields, nulled in untyped mappings, dropped entirely by nested
@@ -75,7 +77,7 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     _reject_invalid_wire_data(
         model_dump(spec, mode="python", fallback=_wire_fallback), path=""
     )
-    data = model_dump(spec, fallback=_wire_fallback)
+    data = _dump_for_transport(spec, fallback=_wire_fallback)
     # return the re-dump of the re-validated spec, so the output is canonical
     # by construction: a coercible value assigned without validation (pydantic
     # does not validate on assignment) normalizes instead of leaking its

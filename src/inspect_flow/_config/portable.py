@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -108,6 +108,37 @@ class SpecNotPortableError(ValueError):
         return (type(self), (self.violations, self.hint))
 
 
+def _dump_for_transport(
+    spec: FlowSpec, fallback: Callable[[Any], Any] = serialize_fallback
+) -> dict[str, Any]:
+    violations: list[SpecViolation] = []
+
+    def encode(obj: Any) -> Any:
+        data = fallback(obj)
+        if isinstance(obj, Model):
+            # Inspect leaves AWS args out entirely, so only the live model
+            # can tell us which explicit settings the child would lose.
+            for key, value in obj.model_args.items():
+                if (
+                    key.startswith("aws_")
+                    and value is not None
+                    and key not in data["model_args"]
+                ):
+                    violations.append(
+                        SpecViolation(
+                            f"model_args[{key!r}]",
+                            f"Inspect omitted this setting when serializing {obj}. "
+                            "Supply it through the environment instead.",
+                        )
+                    )
+        return data
+
+    data = model_dump(spec, fallback=encode)
+    if violations:
+        raise SpecNotPortableError(violations)
+    return data
+
+
 def validate_portable_spec(spec: FlowSpec) -> None:
     """Validate that a flow spec can be serialized and recreated in another process.
 
@@ -126,7 +157,8 @@ def validate_portable_spec(spec: FlowSpec) -> None:
     A live `Model` whose credentials Inspect redacts is not portable either,
     whether passed directly or held by a registered object such as a tool:
     the rebuilt model would have no credentials. Supply them through
-    environment variables instead.
+    environment variables instead. A live model is also refused if Inspect omits
+    an explicitly set AWS model argument when serializing it.
 
     Every field is checked, including free-form containers (`args`,
     `metadata`, `flow_metadata`, scanner params) and any inline `FlowSpec` in
@@ -164,7 +196,7 @@ def validate_portable_spec(spec: FlowSpec) -> None:
     _walk(spec, "", violations)
     if not violations:
         # check what the venv child receives: the dump, once it is known to work
-        if (path := redacted_credential_path(model_dump(spec))) is not None:
+        if (path := redacted_credential_path(_dump_for_transport(spec))) is not None:
             violations.append(SpecViolation(path, REDACTED_CREDENTIALS_MESSAGE))
     if violations:
         raise SpecNotPortableError(violations)
