@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
+from inspect_ai.model import GenerateConfig
 from inspect_flow._cli.check import check_command
 from inspect_flow._cli.config import config_command
 from inspect_flow._cli.main import flow
@@ -12,9 +13,10 @@ from inspect_flow._cli.store import store_command
 from inspect_flow._config.load import ConfigOptions, _apply_overrides
 from inspect_flow._launcher.launch import CheckLaunchResult
 from inspect_flow._runner.run import LaunchResult
-from inspect_flow._types.flow_types import FlowSpec
+from inspect_flow._types.flow_types import FlowDefaults, FlowSpec
 from inspect_flow._util.subprocess_util import SpawnResult
 from inspect_flow._version import __version__
+from pydantic import ValidationError
 
 CONFIG_FILE = "./tests/config/mock_flow.py"
 CONFIG_FILE_RESOLVED = Path(CONFIG_FILE).resolve().as_posix()
@@ -176,6 +178,12 @@ def test_no_log_dir_create_unique_overrides_spec() -> None:
     overrides = _options_to_overrides(log_dir_create_unique=False)
     result = _apply_overrides(spec, overrides)
     assert not result.log_dir_create_unique
+
+
+def test_override_of_set_field_must_validate() -> None:
+    spec = FlowSpec(defaults=FlowDefaults(config=GenerateConfig(temperature=0.5)))
+    with pytest.raises(ValidationError, match="temperature"):
+        _apply_overrides(spec, ['defaults.config={"temperature": "hot"}'])
 
 
 def test_check_command_disables_log_dir_create_unique() -> None:

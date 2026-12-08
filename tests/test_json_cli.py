@@ -3,7 +3,6 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-import pytest
 from click.testing import CliRunner
 from inspect_flow._cli.check import check_command
 from inspect_flow._cli.config import config_command
@@ -52,34 +51,32 @@ def test_config_json_redacts_model_credentials(tmp_path: Path) -> None:
     assert data["tasks"][0]["model"]["api_key"] == "<redacted>"
 
 
-@pytest.mark.parametrize(
-    ("field", "defaults"),
-    [
-        ("defaults.config", "  config:\n    temperature: 0.5\n"),
-        (
-            "defaults.model.config",
-            "  model:\n    name: mockllm/other\n    config:\n      temperature: 0.1\n",
-        ),
-    ],
-)
-def test_config_override_redacts_request_headers(
-    tmp_path: Path,
-    field: str,
-    defaults: str,
-    mock_venv_subprocess: MockVenvSubprocess,
+def test_override_of_set_field_redacts_credentials(
+    tmp_path: Path, mock_venv_subprocess: MockVenvSubprocess
 ) -> None:
-    # replacing a whole config with --set skips validation, so it is a dict
+    # replacing a field that already has a value must keep its declared type,
+    # whose serializer redacts it
     log_dir = tmp_path / "logs"
     spec_file = tmp_path / "flow.yaml"
     spec_file.write_text(
-        f"log_dir: {log_dir}\ndefaults:\n{defaults}"
+        f"log_dir: {log_dir}\n"
+        "defaults:\n"
+        "  config:\n    temperature: 0.5\n"
+        "  task:\n"
+        "    model_roles:\n      judge: mockllm/other\n"
+        "    extra_args:\n      model:\n        region: x\n"
         f"tasks:\n  - name: {_TASK_ABS}\n    model: mockllm/mock-llm\n"
     )
-    args = [
-        str(spec_file),
-        "--set",
-        f'{field}={{"extra_headers": {{"Authorization": "secret"}}}}',
-    ]
+    overrides = {
+        "defaults.config": {"extra_headers": {"Authorization": "secret-header"}},
+        "defaults.task.model_roles": {
+            "judge": {"name": "mockllm/model", "api_key": "secret-role"}
+        },
+        "defaults.task.extra_args": {"model": {"auth_token": "secret-extra"}},
+    }
+    args = [str(spec_file)]
+    for field, value in overrides.items():
+        args += ["--set", f"{field}={json.dumps(value)}"]
     _mock_venv_json_result(mock_venv_subprocess, {"tasks": []})
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -89,7 +86,7 @@ def test_config_override_redacts_request_headers(
         _invoke_json(run_command, [*args, "--venv", "--dry-run", "--json"])
     written = [yaml_out.output, json_out.output, (log_dir / "flow.yaml").read_text()]
     for text in written:
-        assert "<redacted>" in text
+        assert text.count("<redacted>") == 3
         assert "secret" not in text
 
 

@@ -463,17 +463,6 @@ def test_dump_rejects_model_args_inspect_leaves_out_after_revalidation() -> None
         dump_spec(FlowSpec(tasks=[task]))
 
 
-def test_write_refuses_invalid_config_mapping() -> None:
-    model = FlowModel(name="mockllm/model")
-    config: Any = {"extra_headers": "Authorization: secret"}
-    model.config = config
-    spec = FlowSpec(tasks=[FlowTask(name="mod/task", model=model)])
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        with pytest.raises(CredentialRedactionError, match="valid GenerateConfig"):
-            config_to_yaml(spec)
-
-
 def test_venv_transport_keeps_flow_model_credentials() -> None:
     spec = FlowSpec(
         tasks=[
@@ -607,11 +596,6 @@ proxied = FlowModel(name="mockllm/model")
 proxied.model_args = MappingProxyType({"auth_token": "secret"})
 with pytest.raises(CredentialRedactionError, match="0.3.295"):
     config_to_yaml(FlowSpec(tasks=[FlowTask(name="mod/task", model=proxied)]))
-# a whole-config override (--set) assigns a dict
-dict_config = FlowModel(name="mockllm/model")
-dict_config.config = {"extra_headers": {"Authorization": "secret"}}
-with pytest.raises(CredentialRedactionError, match="0.3.295"):
-    config_to_yaml(FlowSpec(tasks=[FlowTask(name="mod/task", model=dict_config)]))
 # what a venv child on such an inspect-ai runs
 log_dir = Path(sys.argv[1])
 spec = FlowSpec(

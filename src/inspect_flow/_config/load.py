@@ -439,15 +439,13 @@ def _update_value(current_value: Any, keys: list[str], value: str) -> Any:
 def _apply_override_to_model(obj: _T, keys: list[str], value: str) -> _T:
     current_value = getattr(obj, keys[0], not_given)
     if isinstance(current_value, NotGiven):
-        # To support nested pydantic objects, need to figure out the field type for the override.
-        # Use model_validate to do that.
-        override_model = type(obj).model_validate(
-            _override_value(keys, value), extra="forbid"
-        )
-        update_value = getattr(override_model, keys[0])
+        update_value = _override_value(keys[1:], value)
     else:
         update_value = _update_value(current_value, keys[1:], value)
-    return obj.model_copy(update={keys[0]: update_value})
+    # validate through the model, so the field keeps its declared type (a dict
+    # override of a model field becomes that model)
+    override_model = type(obj).model_validate({keys[0]: update_value}, extra="forbid")
+    return obj.model_copy(update={keys[0]: getattr(override_model, keys[0])})
 
 
 def _apply_override_to_dict(
