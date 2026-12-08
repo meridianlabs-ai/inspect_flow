@@ -83,6 +83,34 @@ def test_launch_venv(mock_venv_subprocess: MockVenvSubprocess) -> None:
     assert args[12] == DEFAULT_DISPLAY_TYPE
 
 
+def test_launch_venv_reports_child_exit_before_spec_read(
+    mock_venv_subprocess: MockVenvSubprocess, tmp_path: Path
+) -> None:
+    def write(fd: int, data: bytes) -> int:
+        if bytes(data) == b"g":
+            return 1
+        raise BrokenPipeError()
+
+    mock_venv_subprocess.popen.return_value.returncode = 1
+    with (
+        patch("os.pipe", side_effect=[(10, 11), (12, 13), (14, 15)]),
+        patch("os.write", side_effect=write),
+        patch("os.close") as close,
+        pytest.raises(subprocess.CalledProcessError),
+    ):
+        launch(
+            spec=FlowSpec(
+                execution_type="venv",
+                log_dir=str(tmp_path / "logs"),
+                tasks=[FlowTask(name="task_name")],
+            ),
+            base_dir=".",
+        )
+
+    mock_venv_subprocess.popen.return_value.wait.assert_called_once()
+    close.assert_any_call(15)  # the spec pipe's write end
+
+
 def test_launch_venv_keeps_credentials_off_disk(
     mock_venv_subprocess: MockVenvSubprocess, tmp_path: Path
 ) -> None:

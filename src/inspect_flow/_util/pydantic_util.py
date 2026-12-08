@@ -7,7 +7,7 @@ from inspect_ai._util.registry import (
     registry_value,
 )
 from inspect_ai.model import GenerateConfig
-from pydantic import BaseModel, SerializationInfo
+from pydantic import BaseModel, SerializationInfo, ValidationError
 
 
 class CredentialRedactionError(ValueError):
@@ -183,9 +183,23 @@ def redacted(info: SerializationInfo, value: Any, redact: Callable[[Any], Any]) 
         return value
 
 
+UNSUPPORTED_CONFIG = (
+    "Flow cannot redact credentials in a config that is not a valid GenerateConfig."
+)
+
+
 def config_for_dump(
     config: Any, info: SerializationInfo, live_model: bool = False
 ) -> Any:
+    # a whole-field override (--set) sets the config as a mapping, unvalidated
+    if isinstance(config, Mapping):
+        try:
+            config = GenerateConfig.model_validate(plain_mappings(config))
+        except ValidationError:
+            # refused before the dump, which would show it in a warning
+            if refuse(info, CredentialRedactionError(UNSUPPORTED_CONFIG)):
+                return None
+            return config
     if not isinstance(config, GenerateConfig) or not config.extra_headers:
         return config
     # a live model's own dump is redacted only when inspect-ai can redact it

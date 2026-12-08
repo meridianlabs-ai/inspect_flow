@@ -129,6 +129,7 @@ def _venv_spawn(
 
             python_path = _venv_python(temp_dir)
             file = write_config_file(spec)
+            spec_yaml = config_to_yaml(spec, redact=False).encode()
 
             action.update(
                 info="Created venv and started flow process", status="success"
@@ -185,7 +186,11 @@ def _venv_spawn(
         os.close(parent_ack_w)
 
         # The child reads the spec once acknowledged
-        write_and_close(spec_w, config_to_yaml(spec, redact=False).encode())
+        try:
+            write_and_close(spec_w, spec_yaml)
+        except BrokenPipeError:
+            # the child exited before reading it; its exit status is reported below
+            pass
 
         # Wait for process to complete (must stay inside TemporaryDirectory context
         # so the venv remains on disk while the subprocess is running)

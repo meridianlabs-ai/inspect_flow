@@ -1,7 +1,9 @@
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
+import pytest
 from click.testing import CliRunner
 from inspect_flow._cli.check import check_command
 from inspect_flow._cli.config import config_command
@@ -48,6 +50,47 @@ def test_config_json_redacts_model_credentials(tmp_path: Path) -> None:
     )
     data = _invoke_json(config_command, [str(spec_file), "--json"])
     assert data["tasks"][0]["model"]["api_key"] == "<redacted>"
+
+
+@pytest.mark.parametrize(
+    ("field", "defaults"),
+    [
+        ("defaults.config", "  config:\n    temperature: 0.5\n"),
+        (
+            "defaults.model.config",
+            "  model:\n    name: mockllm/other\n    config:\n      temperature: 0.1\n",
+        ),
+    ],
+)
+def test_config_override_redacts_request_headers(
+    tmp_path: Path,
+    field: str,
+    defaults: str,
+    mock_venv_subprocess: MockVenvSubprocess,
+) -> None:
+    # replacing a whole config with --set skips validation, so it is a dict
+    log_dir = tmp_path / "logs"
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        f"log_dir: {log_dir}\ndefaults:\n{defaults}"
+        f"tasks:\n  - name: {_TASK_ABS}\n    model: mockllm/mock-llm\n"
+    )
+    args = [
+        str(spec_file),
+        "--set",
+        f'{field}={{"extra_headers": {{"Authorization": "secret"}}}}',
+    ]
+    _mock_venv_json_result(mock_venv_subprocess, {"tasks": []})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        yaml_out = CliRunner().invoke(config_command, args, catch_exceptions=False)
+        json_out = CliRunner().invoke(config_command, [*args, "--json"])
+        # the venv parent writes flow.yaml before it starts the child
+        _invoke_json(run_command, [*args, "--venv", "--dry-run", "--json"])
+    written = [yaml_out.output, json_out.output, (log_dir / "flow.yaml").read_text()]
+    for text in written:
+        assert "<redacted>" in text
+        assert "secret" not in text
 
 
 def test_json_command_restores_display_state(tmp_path: Path) -> None:
