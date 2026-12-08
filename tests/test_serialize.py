@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 import yaml
@@ -364,10 +364,22 @@ class _ModelFactory:
         return get_model("mockllm/model", api_key=self.api_key)
 
 
+class _TupleModelFactory(NamedTuple):
+    api_key: str
+
+    def __call__(self) -> Model:  # pragma: no cover
+        return get_model("mockllm/model", api_key=self.api_key)
+
+
 @pytest.mark.parametrize(
     "factory",
-    [_ModelFactory("secret"), FlowFactory(_ModelFactory("secret"))],
-    ids=["direct", "flow_factory"],
+    [
+        _ModelFactory("secret"),
+        FlowFactory(_ModelFactory("secret")),
+        _TupleModelFactory("secret"),
+        FlowFactory(_TupleModelFactory("secret")),
+    ],
+    ids=["direct", "flow_factory", "tuple_direct", "tuple_flow_factory"],
 )
 def test_write_refuses_callable_object_model_factory(
     factory: FlowFactory[Model] | Callable[..., Model],
@@ -377,10 +389,10 @@ def test_write_refuses_callable_object_model_factory(
         # refused without pydantic's union serializer warnings
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            with pytest.raises(CredentialRedactionError, match="callable object"):
+            with pytest.raises(CredentialRedactionError, match="not a function"):
                 write(spec)
     shown = str(spec)
-    assert "callable object" in shown
+    assert "not a function" in shown
     assert "secret" not in shown
 
 

@@ -192,18 +192,17 @@ def model_args_for_dump(model_args: Any) -> Any:
     return redacted
 
 
-def model_factory_for_dump(factory: Any, flow_factory: bool) -> Any:
-    reference = factory.get("factory") if flow_factory else factory
-    # a callable object dumps its state, whose credentials Flow cannot find
-    if isinstance(reference, dict):
+def model_factory_for_dump(data: Any, allowed: bool, flow_factory: bool) -> Any:
+    # any other factory may hold credentials in state that Flow cannot find
+    if not allowed:
         raise CredentialRedactionError(
-            "Flow cannot redact credentials held by a callable object used as a "
-            "model factory. Use a function or a registry name instead."
+            "Flow cannot redact credentials held by a model factory that is not a "
+            "function. Use a function or a registry name instead."
         )
     # a FlowFactory dumps its args, which are the model args
-    if flow_factory and "args" in factory:
-        return factory | {"args": model_args_for_dump(factory["args"])}
-    return factory
+    if flow_factory and isinstance(data, dict) and "args" in data:
+        return data | {"args": model_args_for_dump(data["args"])}
+    return data
 
 
 def model_dump(obj: BaseModel, redact: bool = False, **kwargs: Any) -> dict[str, Any]:

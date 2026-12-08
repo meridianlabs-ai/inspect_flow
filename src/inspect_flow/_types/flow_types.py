@@ -366,10 +366,14 @@ class FlowModel(FlowBase):
         info: FieldSerializationInfo,
     ) -> Any:
         flow_factory = isinstance(factory, FlowFactory)
+        target = factory.factory if flow_factory else factory
+        allowed = isinstance(target, str | NotGiven | None) or inspect.isfunction(
+            target
+        )
         return redacted(
             info,
             handler(factory),
-            lambda data: model_factory_for_dump(data, flow_factory),
+            lambda data: model_factory_for_dump(data, allowed, flow_factory),
         )
 
 
