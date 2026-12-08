@@ -408,12 +408,49 @@ def test_write_refuses_callable_object_model_factory(
     assert "secret" not in shown
 
 
-def test_dump_leaves_out_model_args_api_key() -> None:
-    model = FlowModel(
-        name="mockllm/model", model_args={"api_key": "secret", "region": "x"}
-    )
-    data = dump_spec(FlowSpec(tasks=[FlowTask(name="mod/task", model=model)]))
-    assert data["tasks"][0]["model"]["model_args"] == {"region": "x"}
+_AWS_KEYS = {"aws_access_key_id": "secret-id", "aws_secret_access_key": "secret"}
+
+
+@pytest.mark.parametrize(
+    ("task", "names"),
+    [
+        (
+            FlowTask(
+                name="mod/task",
+                model=FlowModel(
+                    name="mockllm/model", model_args={"api_key": "secret", "r": "x"}
+                ),
+            ),
+            "api_key",
+        ),
+        (
+            FlowTask(
+                name="mod/task",
+                model=FlowModel(name="bedrock/model", model_args=_AWS_KEYS),
+            ),
+            "aws_access_key_id, aws_secret_access_key",
+        ),
+        (
+            FlowTask(
+                name="mod/task",
+                model=FlowModel(factory=FlowFactory("mockllm/model", api_key="secret")),
+            ),
+            "api_key",
+        ),
+        (
+            FlowTask(
+                name="mod/task", extra_args=FlowExtraArgs(model={"api_key": "secret"})
+            ),
+            "api_key",
+        ),
+    ],
+)
+def test_dump_rejects_model_args_inspect_leaves_out(task: FlowTask, names: str) -> None:
+    spec = FlowSpec(tasks=[task])
+    with pytest.raises(ValueError, match=rf"{names} are left out.*environment"):
+        dump_spec(spec)
+    # other writes leave them out, as Inspect does in logs
+    assert "secret" not in config_to_yaml(spec)
 
 
 def test_venv_transport_keeps_flow_model_credentials() -> None:

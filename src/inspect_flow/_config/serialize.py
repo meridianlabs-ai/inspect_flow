@@ -50,10 +50,6 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     `validate_portable_spec` before dumping. YAML/JSON rendering is left to the
     caller.
 
-    `api_key` and `aws_*` entries of a model's `model_args` are left out, as
-    Inspect leaves them out of logs, so a reloaded model takes its keys from
-    the environment.
-
     Args:
         spec: The flow spec to dump.
 
@@ -70,8 +66,9 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
             untyped mapping (including a user value of that exact shape, which
             is indistinguishable on the wire), or a model credential, which
             the dump redacts: a `FlowModel` `api_key`, user info in its
-            `base_url`, a credential in its `model_args` or request headers,
-            or the credentials of a live model, passed directly or held by a
+            `base_url`, a credential in its `model_args` (or factory args
+            or a task's `extra_args.model`), such as `api_key` or `aws_*`,
+            or in its request headers, or the credentials of a live model, passed directly or held by a
             registered object. Supply credentials through environment
             variables instead.
     """
@@ -85,7 +82,7 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     )
     # redact before revalidation, which turns a Flow object in an untyped
     # field into a plain dict that the redacting dump no longer recognizes
-    data = model_dump(spec, redact=True, fallback=_wire_fallback)
+    data = model_dump(spec, redact=True, portable=True, fallback=_wire_fallback)
     # return the re-dump of the re-validated spec, so the output is canonical
     # by construction: a coercible value assigned without validation (pydantic
     # does not validate on assignment) normalizes instead of leaking its

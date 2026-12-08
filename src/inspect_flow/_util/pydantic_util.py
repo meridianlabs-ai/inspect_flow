@@ -144,6 +144,7 @@ MODEL_DUMP_ARGS = {
 
 
 _REDACT_CONTEXT = "redact_credentials"
+_PORTABLE = "portable"
 _REFUSAL = "refusal"
 
 
@@ -156,6 +157,11 @@ def _redacting_context(info: SerializationInfo) -> dict[str, Any] | None:
 
 def redacting(info: SerializationInfo) -> bool:
     return _redacting_context(info) is not None
+
+
+def portable(info: SerializationInfo) -> bool:
+    context = _redacting_context(info)
+    return context is not None and context.get(_PORTABLE) is True
 
 
 def refuse(info: SerializationInfo, error: CredentialRedactionError) -> bool:
@@ -199,10 +205,19 @@ def base_url_for_dump(base_url: Any) -> Any:
     return base_url
 
 
-def model_args_for_dump(model_args: Any) -> Any:
+def model_args_for_dump(model_args: Any, portable: bool = False) -> Any:
     if not isinstance(model_args, dict) or not model_args:
         return model_args
     redacted = model_args_for_log(model_args, as_plain=lambda args: args)
+    # inspect leaves out some credentials without a marker, and a model
+    # rebuilt without them would take other credentials from the environment
+    if portable and (left_out := sorted(model_args.keys() - redacted.keys())):
+        raise CredentialRedactionError(
+            f"Model argument(s) {', '.join(left_out)} are left out of the dump, "
+            "so the model cannot be rebuilt with these credentials in another "
+            "process. Supply the credentials through environment variables "
+            "instead."
+        )
     # a callable factory such as get_model takes the base URL as an arg
     if "base_url" in redacted:
         redacted["base_url"] = base_url_for_dump(redacted["base_url"])
@@ -215,10 +230,10 @@ UNSUPPORTED_MODEL_FACTORY = (
 )
 
 
-def model_factory_for_dump(data: Any, flow_factory: bool) -> Any:
+def model_factory_for_dump(data: Any, flow_factory: bool, portable: bool) -> Any:
     # a FlowFactory dumps its args, which are the model args
     if flow_factory and isinstance(data, dict) and "args" in data:
-        return data | {"args": model_args_for_dump(data["args"])}
+        return data | {"args": model_args_for_dump(data["args"], portable)}
     return data
 
 
@@ -237,15 +252,22 @@ def model_args_serialized(
 ) -> Any:
     if not redacting(info):
         return handler(model_args)
-    return redacted(info, handler(plain_mappings(model_args)), model_args_for_dump)
+    return redacted(
+        info,
+        handler(plain_mappings(model_args)),
+        lambda args: model_args_for_dump(args, portable(info)),
+    )
 
 
-def model_dump(obj: BaseModel, redact: bool = False, **kwargs: Any) -> dict[str, Any]:
+def model_dump(
+    obj: BaseModel, redact: bool = False, portable: bool = False, **kwargs: Any
+) -> dict[str, Any]:
     """Dump a Pydantic model to a dictionary using standard settings.
 
     With `redact`, model credentials are redacted as Inspect redacts them in logs.
+    With `portable` as well, the dump refuses model args that redaction leaves out.
     """
-    context: dict[str, Any] = {_REDACT_CONTEXT: True}
+    context: dict[str, Any] = {_REDACT_CONTEXT: True, _PORTABLE: portable}
     if redact:
         kwargs["context"] = context
     data = obj.model_dump(**(MODEL_DUMP_ARGS | kwargs))

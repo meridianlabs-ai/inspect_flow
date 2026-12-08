@@ -73,6 +73,7 @@ from inspect_flow._util.pydantic_util import (
     model_dump,
     model_factory_for_dump,
     plain_mappings,
+    portable,
     redacted,
     redacting,
     refuse,
@@ -385,7 +386,7 @@ class FlowModel(FlowBase):
         return redacted(
             info,
             handler(factory),
-            lambda data: model_factory_for_dump(data, flow_factory),
+            lambda data: model_factory_for_dump(data, flow_factory, portable(info)),
         )
 
 
