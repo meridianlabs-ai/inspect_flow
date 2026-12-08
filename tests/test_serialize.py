@@ -520,6 +520,7 @@ sys.modules["inspect_ai._util.redact"] = None
 from inspect_flow.api import dump_spec
 sys.modules["inspect_ai._util.redact"] = redact
 import pytest
+from types import MappingProxyType
 from inspect_ai.model import GenerateConfig, get_model
 from inspect_flow import FlowAgent, FlowFactory, FlowModel, FlowSpec, FlowTask
 from inspect_flow._config.write import config_to_yaml
@@ -543,6 +544,11 @@ for task in tasks:
         config_to_yaml(FlowSpec(tasks=[task]))
     with pytest.raises(CredentialRedactionError):
         dump_spec(FlowSpec(tasks=[task]))
+# assignment skips validation, so the mapping is not turned into a dict
+proxied = FlowModel(name="mockllm/model")
+proxied.model_args = MappingProxyType({"auth_token": "secret"})
+with pytest.raises(CredentialRedactionError, match="0.3.295"):
+    config_to_yaml(FlowSpec(tasks=[FlowTask(name="mod/task", model=proxied)]))
 # what a venv child on such an inspect-ai runs
 log_dir = Path(sys.argv[1])
 spec = FlowSpec(

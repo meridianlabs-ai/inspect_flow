@@ -1,10 +1,13 @@
 import os
 import subprocess
+import warnings
 from pathlib import Path
+from types import MappingProxyType
 from unittest.mock import patch
 
 import pytest
 from inspect_ai.agent import Agent, AgentState, agent
+from inspect_ai.log import read_eval_log
 from inspect_ai.model import GenerateConfig, Model, get_model
 from inspect_ai.tool import Tool, tool
 from inspect_flow._api import api as api_module
@@ -25,7 +28,8 @@ from inspect_flow.api import RunResult, check, config, init, load_spec, run, sto
 
 from tests.test_helpers.config_helpers import validate_config
 
-_TASK = "tests/local_eval/src/local_eval/noop.py@noop"
+_LOCAL_EVAL = "tests/local_eval/src/local_eval/noop.py"
+_TASK = f"{_LOCAL_EVAL}@noop"
 
 
 @pytest.fixture(autouse=True)
@@ -313,6 +317,45 @@ def test_inproc_run_with_credentialed_flow_model_keeps_credentials_off_disk(
     for written in [(log_dir / "flow.yaml").read_text(), config(spec), str(spec)]:
         assert "<redacted>" in written
         assert "secret" not in written
+
+
+def test_inproc_run_redacts_credentials_in_non_dict_mappings(
+    tmp_path: Path,
+) -> None:
+    # assignment skips validation, so the mappings are not turned into dicts
+    model = FlowModel(name="mockllm/model")
+    model.model_args = MappingProxyType(
+        {"auth_token": "secret-token", "options": MappingProxyType({"key": "secret"})}
+    )
+    role = FlowModel(
+        factory=FlowFactory(
+            "mockllm/model", options=MappingProxyType({"token": "secret-role"})
+        )
+    )
+    log_dir = tmp_path / "logs"
+    spec = FlowSpec(
+        log_dir=str(log_dir),
+        store="none",
+        tasks=[
+            FlowTask(
+                name=f"{_LOCAL_EVAL}@model_credentials_task",
+                model=model,
+                model_roles={"grader": role},
+            )
+        ],
+    )
+
+    result = run(spec=spec, base_dir=".")
+
+    assert result.success
+    samples = read_eval_log(result.logs[0].location).samples
+    assert samples and samples[0].store["received"][2] == "secret-token"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        written = [(log_dir / "flow.yaml").read_text(), config(spec), str(spec)]
+    for text in written:
+        assert "<redacted>" in text
+        assert "secret" not in text
 
 
 def test_run_dry_run_returns_result(tmp_path: Path) -> None:

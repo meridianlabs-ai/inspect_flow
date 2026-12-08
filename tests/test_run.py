@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 import shutil
@@ -14,7 +15,7 @@ from inspect_ai._util.error import PrerequisiteError
 from inspect_ai._util.logger import LogHandler, LogHandlerVar, _logHandler
 from inspect_ai.agent import Agent
 from inspect_ai.approval._policy import ApprovalPolicyConfig, ApproverPolicyConfig
-from inspect_ai.model import GenerateConfig, Model, ModelName, ModelOutput
+from inspect_ai.model import GenerateConfig, Model, ModelName, ModelOutput, get_model
 from inspect_ai.review._policy import ReviewerPolicyConfig, ReviewPolicyConfig
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import SandboxEnvironmentSpec
@@ -1540,18 +1541,33 @@ def test_no_log_dir() -> None:
     assert "log_dir must be set" in str(e.value)
 
 
-def test_duplicate_task_identifier() -> None:
+@pytest.mark.parametrize(
+    "model",
+    [
+        "mockllm/model1",
+        FlowModel(
+            name="mockllm/model1",
+            api_key="secret-key",
+            base_url="https://u:secret-pass@example.com/v1",
+        ),
+        # refused on writes, which must not hide the duplicate
+        FlowModel(
+            factory=functools.partial(get_model, "mockllm/model1", api_key="secret")
+        ),
+    ],
+    ids=["name", "credentials", "refused_factory"],
+)
+def test_duplicate_task_identifier(model: str | FlowModel) -> None:
     log_dir = init_test_logs()
 
     spec = FlowSpec(
         log_dir=log_dir,
-        tasks=tasks_matrix(
-            task=[task_file + "@noop"], model=["mockllm/model1", "mockllm/model1"]
-        ),
+        tasks=tasks_matrix(task=[task_file + "@noop"], model=[model, model]),
     )
     with pytest.raises(ValueError) as e:
         run_eval_set(spec=spec, base_dir=".")
     assert e.value.args[0].startswith("Duplicate task found:")
+    assert "secret" not in e.value.args[0]
 
 
 def test_log_copy(recording_console: Console) -> None:

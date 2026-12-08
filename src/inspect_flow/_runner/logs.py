@@ -37,7 +37,6 @@ from inspect_flow._util.logs import (
 )
 from inspect_flow._util.not_given import default_none
 from inspect_flow._util.path_util import path_join, path_str
-from inspect_flow._util.pydantic_util import model_dump
 
 logger = getLogger(__name__)
 
@@ -110,8 +109,8 @@ def get_task_ids_to_tasks(
         if task_id in task_ids:
             flow_task = tasks[i].flow_task
             if isinstance(flow_task, FlowTask):
-                task_json = model_dump(flow_task, redact=True)
-                raise ValueError(f"Duplicate task found: {task_json}")
+                # str() redacts credentials and shows a refusal instead of raising
+                raise ValueError(f"Duplicate task found: {flow_task}")
             else:
                 raise ValueError(f"Duplicate task found: {resolved_task}")
 

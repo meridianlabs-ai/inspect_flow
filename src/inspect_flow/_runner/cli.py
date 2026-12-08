@@ -51,6 +51,7 @@ def _write_json_result(result: FindLogsResult, cfg: FlowSpec) -> None:
 def _common_options(fn: click.decorators.FC) -> click.decorators.FC:
     fn = click.option(
         "--file",
+        required=True,
         type=click.Path(
             exists=True,
             file_okay=True,

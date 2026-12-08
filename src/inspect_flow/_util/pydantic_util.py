@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from inspect_ai._util.registry import (
@@ -154,6 +154,10 @@ def _redacting_context(info: SerializationInfo) -> dict[str, Any] | None:
     return None
 
 
+def redacting(info: SerializationInfo) -> bool:
+    return _redacting_context(info) is not None
+
+
 def refuse(info: SerializationInfo, error: CredentialRedactionError) -> bool:
     # raising inside a serializer makes pydantic retry the other members of a
     # union field and warn about each, so model_dump raises it after the dump
@@ -216,6 +220,24 @@ def model_factory_for_dump(data: Any, flow_factory: bool) -> Any:
     if flow_factory and isinstance(data, dict) and "args" in data:
         return data | {"args": model_args_for_dump(data["args"])}
     return data
+
+
+def plain_mappings(value: Any) -> Any:
+    # the dump writes a mapping that is not a dict as its repr, which
+    # redaction cannot look into
+    if isinstance(value, Mapping):
+        return {k: plain_mappings(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [plain_mappings(v) for v in value]
+    return value
+
+
+def model_args_serialized(
+    model_args: Any, handler: Callable[[Any], Any], info: SerializationInfo
+) -> Any:
+    if not redacting(info):
+        return handler(model_args)
+    return redacted(info, handler(plain_mappings(model_args)), model_args_for_dump)
 
 
 def model_dump(obj: BaseModel, redact: bool = False, **kwargs: Any) -> dict[str, Any]:

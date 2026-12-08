@@ -69,10 +69,12 @@ from inspect_flow._util.pydantic_util import (
     api_key_for_dump,
     base_url_for_dump,
     config_for_dump,
-    model_args_for_dump,
+    model_args_serialized,
     model_dump,
     model_factory_for_dump,
+    plain_mappings,
     redacted,
+    redacting,
     refuse,
 )
 
@@ -358,7 +360,7 @@ class FlowModel(FlowBase):
         handler: SerializerFunctionWrapHandler,
         info: FieldSerializationInfo,
     ) -> Any:
-        return redacted(info, handler(model_args), model_args_for_dump)
+        return model_args_serialized(model_args, handler, info)
 
     @field_serializer("factory", mode="wrap")
     def _serialize_factory(
@@ -378,6 +380,8 @@ class FlowModel(FlowBase):
             info, CredentialRedactionError(UNSUPPORTED_MODEL_FACTORY)
         ):
             return None
+        if flow_factory and redacting(info):
+            factory = factory.model_copy(update={"args": plain_mappings(factory.args)})
         return redacted(
             info,
             handler(factory),
@@ -514,7 +518,7 @@ class FlowExtraArgs(FlowBase):
         handler: SerializerFunctionWrapHandler,
         info: FieldSerializationInfo,
     ) -> Any:
-        return redacted(info, handler(model), model_args_for_dump)
+        return model_args_serialized(model, handler, info)
 
 
 P = ParamSpec("P")
