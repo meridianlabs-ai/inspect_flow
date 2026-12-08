@@ -378,19 +378,31 @@ class _TupleModelFactory(NamedTuple):
         FlowFactory(_ModelFactory("secret")),
         _TupleModelFactory("secret"),
         FlowFactory(_TupleModelFactory("secret")),
+        # cannot be serialized at all
+        functools.partial(get_model, "mockllm/model", api_key="secret"),
+        FlowFactory(functools.partial(get_model, "mockllm/model", api_key="secret")),
     ],
-    ids=["direct", "flow_factory", "tuple_direct", "tuple_flow_factory"],
+    ids=[
+        "direct",
+        "flow_factory",
+        "tuple_direct",
+        "tuple_flow_factory",
+        "partial_direct",
+        "partial_flow_factory",
+    ],
 )
 def test_write_refuses_callable_object_model_factory(
     factory: FlowFactory[Model] | Callable[..., Model],
 ) -> None:
     spec = FlowSpec(tasks=[FlowTask(name="mod/task", model=FlowModel(factory=factory))])
-    for write in [config_to_yaml, dump_spec]:
-        # refused without pydantic's union serializer warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            with pytest.raises(CredentialRedactionError, match="not a function"):
-                write(spec)
+    # refused without pydantic's union serializer warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(CredentialRedactionError, match="not a function"):
+            config_to_yaml(spec)
+        # dump_spec may first refuse it as not portable
+        with pytest.raises(ValueError):
+            dump_spec(spec)
     shown = str(spec)
     assert "not a function" in shown
     assert "secret" not in shown

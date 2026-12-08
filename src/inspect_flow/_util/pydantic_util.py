@@ -10,7 +10,7 @@ from inspect_ai.model import GenerateConfig
 from pydantic import BaseModel, SerializationInfo
 
 
-class CredentialRedactionError(RuntimeError):
+class CredentialRedactionError(ValueError):
     def __init__(
         self,
         message: str = (
@@ -147,16 +147,29 @@ _REDACT_CONTEXT = "redact_credentials"
 _REFUSAL = "refusal"
 
 
-def redacted(info: SerializationInfo, value: Any, redact: Callable[[Any], Any]) -> Any:
+def _redacting_context(info: SerializationInfo) -> dict[str, Any] | None:
     context = info.context
-    if not isinstance(context, dict) or context.get(_REDACT_CONTEXT) is not True:
+    if isinstance(context, dict) and context.get(_REDACT_CONTEXT) is True:
+        return context
+    return None
+
+
+def refuse(info: SerializationInfo, error: CredentialRedactionError) -> bool:
+    # raising inside a serializer makes pydantic retry the other members of a
+    # union field and warn about each, so model_dump raises it after the dump
+    if (context := _redacting_context(info)) is None:
+        return False
+    context.setdefault(_REFUSAL, error)
+    return True
+
+
+def redacted(info: SerializationInfo, value: Any, redact: Callable[[Any], Any]) -> Any:
+    if _redacting_context(info) is None:
         return value
     try:
         return redact(value)
     except CredentialRedactionError as error:
-        # raising here makes pydantic retry the other members of a union field
-        # and warn about each, so model_dump raises it after the dump instead
-        context.setdefault(_REFUSAL, error)
+        refuse(info, error)
         return value
 
 
@@ -192,13 +205,13 @@ def model_args_for_dump(model_args: Any) -> Any:
     return redacted
 
 
-def model_factory_for_dump(data: Any, allowed: bool, flow_factory: bool) -> Any:
-    # any other factory may hold credentials in state that Flow cannot find
-    if not allowed:
-        raise CredentialRedactionError(
-            "Flow cannot redact credentials held by a model factory that is not a "
-            "function. Use a function or a registry name instead."
-        )
+UNSUPPORTED_MODEL_FACTORY = (
+    "Flow cannot redact credentials held by a model factory that is not a "
+    "function. Use a function or a registry name instead."
+)
+
+
+def model_factory_for_dump(data: Any, flow_factory: bool) -> Any:
     # a FlowFactory dumps its args, which are the model args
     if flow_factory and isinstance(data, dict) and "args" in data:
         return data | {"args": model_args_for_dump(data["args"])}

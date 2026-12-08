@@ -64,6 +64,7 @@ from pydantic import (
 from typing_extensions import Self, override
 
 from inspect_flow._util.pydantic_util import (
+    UNSUPPORTED_MODEL_FACTORY,
     CredentialRedactionError,
     api_key_for_dump,
     base_url_for_dump,
@@ -72,6 +73,7 @@ from inspect_flow._util.pydantic_util import (
     model_dump,
     model_factory_for_dump,
     redacted,
+    refuse,
 )
 
 CreateArgs: TypeAlias = Mapping[str, Any]
@@ -370,10 +372,16 @@ class FlowModel(FlowBase):
         allowed = isinstance(target, str | NotGiven | None) or inspect.isfunction(
             target
         )
+        # any other factory may hold credentials in state that Flow cannot find;
+        # refuse before serializing it, which may itself fail
+        if not allowed and refuse(
+            info, CredentialRedactionError(UNSUPPORTED_MODEL_FACTORY)
+        ):
+            return None
         return redacted(
             info,
             handler(factory),
-            lambda data: model_factory_for_dump(data, allowed, flow_factory),
+            lambda data: model_factory_for_dump(data, flow_factory),
         )
 
 
