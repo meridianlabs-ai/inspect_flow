@@ -64,12 +64,14 @@ from pydantic import (
 from typing_extensions import Self, override
 
 from inspect_flow._util.pydantic_util import (
+    CredentialRedactionError,
     api_key_for_dump,
     base_url_for_dump,
     config_for_dump,
     model_args_for_dump,
     model_dump,
-    redacts_credentials,
+    model_factory_for_dump,
+    redacted,
 )
 
 CreateArgs: TypeAlias = Mapping[str, Any]
@@ -232,7 +234,11 @@ it, so the field never holds a string.
 class FlowBase(BaseModel, extra="forbid"):
     @override
     def __str__(self) -> str:
-        return str(model_dump(self, redact=True))
+        # str() appears in error messages, so it must not raise
+        try:
+            return str(model_dump(self, redact=True))
+        except CredentialRedactionError as error:
+            return f"{type(self).__name__} ({error})"
 
     # An explicit not_given means unset. Keeping it out of model_fields_set
     # keeps it out of dumps, which keep other explicitly set values (even
@@ -332,9 +338,7 @@ class FlowModel(FlowBase):
         handler: SerializerFunctionWrapHandler,
         info: FieldSerializationInfo,
     ) -> Any:
-        if redacts_credentials(info):
-            base_url = base_url_for_dump(base_url)
-        return handler(base_url)
+        return handler(redacted(info, base_url, base_url_for_dump))
 
     @field_serializer("api_key", mode="wrap")
     def _serialize_api_key(
@@ -343,8 +347,7 @@ class FlowModel(FlowBase):
         handler: SerializerFunctionWrapHandler,
         info: FieldSerializationInfo,
     ) -> Any:
-        data = handler(api_key)
-        return api_key_for_dump(data) if redacts_credentials(info) else data
+        return redacted(info, handler(api_key), api_key_for_dump)
 
     @field_serializer("model_args", mode="wrap")
     def _serialize_model_args(
@@ -353,8 +356,7 @@ class FlowModel(FlowBase):
         handler: SerializerFunctionWrapHandler,
         info: FieldSerializationInfo,
     ) -> Any:
-        data = handler(model_args)
-        return model_args_for_dump(data) if redacts_credentials(info) else data
+        return redacted(info, handler(model_args), model_args_for_dump)
 
     @field_serializer("factory", mode="wrap")
     def _serialize_factory(
@@ -363,11 +365,12 @@ class FlowModel(FlowBase):
         handler: SerializerFunctionWrapHandler,
         info: FieldSerializationInfo,
     ) -> Any:
-        # a FlowFactory dumps its args, which are the model args
-        data = handler(factory)
-        if isinstance(data, dict) and "args" in data and redacts_credentials(info):
-            data = data | {"args": model_args_for_dump(data["args"])}
-        return data
+        flow_factory = isinstance(factory, FlowFactory)
+        return redacted(
+            info,
+            handler(factory),
+            lambda data: model_factory_for_dump(data, flow_factory),
+        )
 
 
 class FlowScorer(FlowBase):
@@ -499,8 +502,7 @@ class FlowExtraArgs(FlowBase):
         handler: SerializerFunctionWrapHandler,
         info: FieldSerializationInfo,
     ) -> Any:
-        data = handler(model)
-        return model_args_for_dump(data) if redacts_credentials(info) else data
+        return redacted(info, handler(model), model_args_for_dump)
 
 
 P = ParamSpec("P")

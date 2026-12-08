@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +32,7 @@ from inspect_flow._config.portable import validate_portable_spec
 from inspect_flow._config.write import config_to_yaml
 from inspect_flow._runner.instantiate import instantiate_tasks
 from inspect_flow._types.flow_types import not_given
+from inspect_flow._util.pydantic_util import CredentialRedactionError
 from inspect_flow.api import dump_spec, load_spec, load_spec_data
 from pydantic import BaseModel, Field, ValidationError
 
@@ -352,6 +354,34 @@ def test_dump_rejects_model_credentials_outside_task_model(
 ) -> None:
     with pytest.raises(ValueError, match=rf"{path}:.*environment variables"):
         dump_spec(FlowSpec(tasks=[task]))
+
+
+@dataclass
+class _ModelFactory:
+    api_key: str
+
+    def __call__(self) -> Model:  # pragma: no cover
+        return get_model("mockllm/model", api_key=self.api_key)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [_ModelFactory("secret"), FlowFactory(_ModelFactory("secret"))],
+    ids=["direct", "flow_factory"],
+)
+def test_write_refuses_callable_object_model_factory(
+    factory: FlowFactory[Model] | Callable[..., Model],
+) -> None:
+    spec = FlowSpec(tasks=[FlowTask(name="mod/task", model=FlowModel(factory=factory))])
+    for write in [config_to_yaml, dump_spec]:
+        # refused without pydantic's union serializer warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(CredentialRedactionError, match="callable object"):
+                write(spec)
+    shown = str(spec)
+    assert "callable object" in shown
+    assert "secret" not in shown
 
 
 def test_dump_leaves_out_model_args_api_key() -> None:

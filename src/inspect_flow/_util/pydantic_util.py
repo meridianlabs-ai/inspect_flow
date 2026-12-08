@@ -8,16 +8,18 @@ from inspect_ai._util.registry import (
 )
 from inspect_ai.model import GenerateConfig
 from pydantic import BaseModel, SerializationInfo
-from pydantic_core import PydanticSerializationError
 
 
 class CredentialRedactionError(RuntimeError):
-    def __init__(self) -> None:
-        super().__init__(
+    def __init__(
+        self,
+        message: str = (
             "This version of inspect-ai cannot redact model credentials, so Flow "
             "will not write them. Upgrade inspect-ai to 0.3.295 or later, or "
             "supply the credentials through environment variables."
-        )
+        ),
+    ) -> None:
+        super().__init__(message)
 
 
 try:
@@ -142,20 +144,31 @@ MODEL_DUMP_ARGS = {
 
 
 _REDACT_CONTEXT = "redact_credentials"
+_REFUSAL = "refusal"
 
 
-def redacts_credentials(info: SerializationInfo) -> bool:
-    return isinstance(info.context, dict) and info.context.get(_REDACT_CONTEXT) is True
+def redacted(info: SerializationInfo, value: Any, redact: Callable[[Any], Any]) -> Any:
+    context = info.context
+    if not isinstance(context, dict) or context.get(_REDACT_CONTEXT) is not True:
+        return value
+    try:
+        return redact(value)
+    except CredentialRedactionError as error:
+        # raising here makes pydantic retry the other members of a union field
+        # and warn about each, so model_dump raises it after the dump instead
+        context.setdefault(_REFUSAL, error)
+        return value
 
 
 def config_for_dump(
     config: Any, info: SerializationInfo, live_model: bool = False
 ) -> Any:
+    if not isinstance(config, GenerateConfig) or not config.extra_headers:
+        return config
     # a live model's own dump is redacted only when inspect-ai can redact it
-    redact = redacts_credentials(info) or (live_model and _REDACTION_AVAILABLE)
-    if isinstance(config, GenerateConfig) and config.extra_headers and redact:
+    if live_model and _REDACTION_AVAILABLE:
         return generate_config_for_log(config)
-    return config
+    return redacted(info, config, generate_config_for_log)
 
 
 def api_key_for_dump(api_key: Any) -> Any:
@@ -179,16 +192,29 @@ def model_args_for_dump(model_args: Any) -> Any:
     return redacted
 
 
+def model_factory_for_dump(factory: Any, flow_factory: bool) -> Any:
+    reference = factory.get("factory") if flow_factory else factory
+    # a callable object dumps its state, whose credentials Flow cannot find
+    if isinstance(reference, dict):
+        raise CredentialRedactionError(
+            "Flow cannot redact credentials held by a callable object used as a "
+            "model factory. Use a function or a registry name instead."
+        )
+    # a FlowFactory dumps its args, which are the model args
+    if flow_factory and "args" in factory:
+        return factory | {"args": model_args_for_dump(factory["args"])}
+    return factory
+
+
 def model_dump(obj: BaseModel, redact: bool = False, **kwargs: Any) -> dict[str, Any]:
     """Dump a Pydantic model to a dictionary using standard settings.
 
     With `redact`, model credentials are redacted as Inspect redacts them in logs.
     """
+    context: dict[str, Any] = {_REDACT_CONTEXT: True}
     if redact:
-        kwargs["context"] = {_REDACT_CONTEXT: True}
-    try:
-        return obj.model_dump(**(MODEL_DUMP_ARGS | kwargs))
-    except PydanticSerializationError as e:
-        if isinstance(e.__cause__, CredentialRedactionError):
-            raise e.__cause__ from None
-        raise
+        kwargs["context"] = context
+    data = obj.model_dump(**(MODEL_DUMP_ARGS | kwargs))
+    if error := context.get(_REFUSAL):
+        raise error
+    return data
