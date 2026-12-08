@@ -64,11 +64,11 @@ from pydantic import (
 from typing_extensions import Self, override
 
 from inspect_flow._util.pydantic_util import (
-    base_url_for_log,
+    api_key_for_dump,
+    base_url_for_dump,
     config_for_dump,
-    model_args_for_log,
+    model_args_for_dump,
     model_dump,
-    redact_credentials,
     redacts_credentials,
 )
 
@@ -332,8 +332,8 @@ class FlowModel(FlowBase):
         handler: SerializerFunctionWrapHandler,
         info: FieldSerializationInfo,
     ) -> Any:
-        if isinstance(base_url, str) and redacts_credentials(info):
-            base_url = base_url_for_log(base_url)
+        if redacts_credentials(info):
+            base_url = base_url_for_dump(base_url)
         return handler(base_url)
 
     @field_serializer("api_key", mode="wrap")
@@ -344,9 +344,7 @@ class FlowModel(FlowBase):
         info: FieldSerializationInfo,
     ) -> Any:
         data = handler(api_key)
-        if redacts_credentials(info):
-            data = redact_credentials({"api_key": data})["api_key"]
-        return data
+        return api_key_for_dump(data) if redacts_credentials(info) else data
 
     @field_serializer("model_args", mode="wrap")
     def _serialize_model_args(
@@ -356,8 +354,19 @@ class FlowModel(FlowBase):
         info: FieldSerializationInfo,
     ) -> Any:
         data = handler(model_args)
-        if isinstance(data, dict) and redacts_credentials(info):
-            data = model_args_for_log(data, as_plain=lambda args: args)
+        return model_args_for_dump(data) if redacts_credentials(info) else data
+
+    @field_serializer("factory", mode="wrap")
+    def _serialize_factory(
+        self,
+        factory: Any,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        # a FlowFactory dumps its args, which are the model args
+        data = handler(factory)
+        if isinstance(data, dict) and "args" in data and redacts_credentials(info):
+            data = data | {"args": model_args_for_dump(data["args"])}
         return data
 
 
@@ -482,6 +491,16 @@ class FlowExtraArgs(FlowBase):
         default=not_given,
         description="Extra args to pass to scorer constructor.",
     )
+
+    @field_serializer("model", mode="wrap")
+    def _serialize_model(
+        self,
+        model: CreateArgs | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        data = handler(model)
+        return model_args_for_dump(data) if redacts_credentials(info) else data
 
 
 P = ParamSpec("P")
@@ -753,7 +772,7 @@ class FlowTask(FlowBase, arbitrary_types_allowed=True):
         # included, into this one; keep its credentials out of dumps, as Inspect
         # does for the model itself
         return handler(
-            config_for_dump(config, info, redact=isinstance(self.model, Model))
+            config_for_dump(config, info, live_model=isinstance(self.model, Model))
         )
 
     @property

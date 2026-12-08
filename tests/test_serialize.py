@@ -6,6 +6,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -18,6 +19,8 @@ from inspect_ai.tool import Tool, think, tool
 from inspect_ai.util import CheckpointConfig, Manual
 from inspect_flow import (
     FlowAgent,
+    FlowExtraArgs,
+    FlowFactory,
     FlowModel,
     FlowOptions,
     FlowSpec,
@@ -315,6 +318,7 @@ _FLOW_MODEL_CREDENTIALS = {
         name="mockllm/model",
         config=GenerateConfig(extra_headers={"Authorization": "Bearer secret"}),
     ),
+    "factory": FlowModel(factory=FlowFactory("mockllm/model", auth_token="secret")),
 }
 
 
@@ -327,6 +331,27 @@ def test_dump_rejects_flow_model_credentials(field: str) -> None:
         ValueError, match=rf"tasks\[0\]\.model\.{field}\b.*environment variables"
     ):
         dump_spec(spec)
+
+
+@pytest.mark.parametrize(
+    ("task", "path"),
+    [
+        (
+            FlowTask(name="mod/task", extra_args=FlowExtraArgs(model={"token": "x"})),
+            r"tasks\[0\]\.extra_args\.model\.token",
+        ),
+        (
+            FlowTask(name="mod/task", args={"m": FlowModel(name="a/b", api_key="x")}),
+            r"tasks\[0\]\.args\.m\.api_key",
+        ),
+    ],
+    ids=["extra_args", "untyped_args"],
+)
+def test_dump_rejects_model_credentials_outside_task_model(
+    task: FlowTask, path: str
+) -> None:
+    with pytest.raises(ValueError, match=rf"{path}:.*environment variables"):
+        dump_spec(FlowSpec(tasks=[task]))
 
 
 def test_dump_leaves_out_model_args_api_key() -> None:
@@ -428,28 +453,54 @@ def test_dump_nested_registered_objects_quickly() -> None:
     assert time.monotonic() - start < 5
 
 
-def test_dump_without_inspect_redaction() -> None:
+def test_dump_without_inspect_redaction(tmp_path: Path) -> None:
     # inspect-ai before 0.3.295 has no redaction module: flow must still import
-    # and dump a spec. Hide the module from flow's import only, since this
-    # inspect-ai needs it.
+    # and dump a spec, and must refuse to write model credentials it cannot
+    # redact. Hide the module from flow's import only, since this inspect-ai
+    # needs it.
     script = """
 import sys
+from pathlib import Path
 import inspect_ai._util.redact as redact
 sys.modules["inspect_ai._util.redact"] = None
 from inspect_flow.api import dump_spec
 sys.modules["inspect_ai._util.redact"] = redact
-from inspect_ai.model import get_model
-from inspect_flow import FlowAgent, FlowSpec, FlowTask
-from tests.test_serialize import model_tool
+import pytest
+from inspect_ai.model import GenerateConfig, get_model
+from inspect_flow import FlowAgent, FlowFactory, FlowModel, FlowSpec, FlowTask
+from inspect_flow._config.write import config_to_yaml
+from inspect_flow._runner.run import run_eval_set
+from inspect_flow._types.flow_types import FlowExtraArgs
+from inspect_flow._util.pydantic_util import CredentialRedactionError
+from tests.test_serialize import _FLOW_MODEL_CREDENTIALS, model_tool
 tool = model_tool(get_model("mockllm/model", auth_token="secret"))
 agent = FlowAgent(name="react", args={"tools": [tool]})
 dump_spec(FlowSpec(tasks=[FlowTask(name="mod/task", solver=agent)]))
-from inspect_flow._config.write import config_to_yaml
-from tests.test_serialize import _FLOW_MODEL_CREDENTIALS
-models = _FLOW_MODEL_CREDENTIALS.values()
-config_to_yaml(FlowSpec(tasks=[FlowTask(name="mod/task", model=m) for m in models]))
+safe = FlowModel(
+    name="mockllm/model",
+    base_url="https://example.com/v1",
+    config=GenerateConfig(temperature=0.5),
+)
+config_to_yaml(FlowSpec(tasks=[FlowTask(name="mod/task", model=safe)]))
+tasks = [FlowTask(name="mod/task", model=m) for m in _FLOW_MODEL_CREDENTIALS.values()]
+tasks.append(FlowTask(name="mod/task", extra_args=FlowExtraArgs(model={"a": 1})))
+for task in tasks:
+    with pytest.raises(CredentialRedactionError, match="0.3.295"):
+        config_to_yaml(FlowSpec(tasks=[task]))
+    with pytest.raises(CredentialRedactionError):
+        dump_spec(FlowSpec(tasks=[task]))
+# what a venv child on such an inspect-ai runs
+log_dir = Path(sys.argv[1])
+spec = FlowSpec(
+    log_dir=str(log_dir),
+    store="none",
+    tasks=[FlowTask(name="tests/local_eval/src/local_eval/noop.py@noop", model=_FLOW_MODEL_CREDENTIALS["api_key"])],
+)
+with pytest.raises(CredentialRedactionError):
+    run_eval_set(spec, base_dir=".")
+assert not (log_dir / "flow.yaml").exists()
 """
-    subprocess.run([sys.executable, "-c", script], check=True)
+    subprocess.run([sys.executable, "-c", script, str(tmp_path / "logs")], check=True)
 
 
 def test_dump_rejects_live_model():

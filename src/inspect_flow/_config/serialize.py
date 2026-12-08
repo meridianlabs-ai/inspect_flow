@@ -83,7 +83,9 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     _reject_invalid_wire_data(
         model_dump(spec, mode="python", fallback=_wire_fallback), path=""
     )
-    data = model_dump(spec, fallback=_wire_fallback)
+    # redact before revalidation, which turns a Flow object in an untyped
+    # field into a plain dict that the redacting dump no longer recognizes
+    data = model_dump(spec, redact=True, fallback=_wire_fallback)
     # return the re-dump of the re-validated spec, so the output is canonical
     # by construction: a coercible value assigned without validation (pydantic
     # does not validate on assignment) normalizes instead of leaking its

@@ -13,6 +13,8 @@ from inspect_flow._runner.run import LaunchResult
 from inspect_flow._types.flow_types import (
     FlowAgent,
     FlowDefaults,
+    FlowExtraArgs,
+    FlowFactory,
     FlowModel,
     FlowSpec,
     FlowTask,
@@ -257,9 +259,23 @@ def test_inproc_run_with_credentialed_flow_model_keeps_credentials_off_disk(
         log_dir=str(log_dir),
         store="none",
         defaults=FlowDefaults(
-            config=GenerateConfig(extra_headers={"X-Api-Key": "secret-default"})
+            config=GenerateConfig(extra_headers={"X-Api-Key": "secret-default"}),
+            task=FlowTask(extra_args=FlowExtraArgs(model={"token": "secret-extra"})),
         ),
-        tasks=[FlowTask(name=_TASK, model=model)],
+        tasks=[
+            FlowTask(name=_TASK, model=model),
+            FlowTask(
+                name=_TASK,
+                model=FlowModel(
+                    factory=FlowFactory("mockllm/model", auth_token="secret-factory")
+                ),
+                model_roles={
+                    "grader": FlowModel(
+                        factory=FlowFactory("mockllm/model", auth_token="secret-role")
+                    )
+                },
+            ),
+        ],
     )
 
     result = run(spec=spec, base_dir=".")

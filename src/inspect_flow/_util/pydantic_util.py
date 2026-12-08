@@ -8,6 +8,17 @@ from inspect_ai._util.registry import (
 )
 from inspect_ai.model import GenerateConfig
 from pydantic import BaseModel, SerializationInfo
+from pydantic_core import PydanticSerializationError
+
+
+class CredentialRedactionError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__(
+            "This version of inspect-ai cannot redact model credentials, so Flow "
+            "will not write them. Upgrade inspect-ai to 0.3.295 or later, or "
+            "supply the credentials through environment variables."
+        )
+
 
 try:
     from inspect_ai._util.redact import (
@@ -17,27 +28,30 @@ try:
     )
     from inspect_ai.model._generate_config import generate_config_for_log
     from inspect_ai.model._model_config import base_url_for_log, model_args_for_log
+
+    _REDACTION_AVAILABLE = True
 except ImportError:  # inspect-ai < 0.3.295 records models unredacted
+    _REDACTION_AVAILABLE = False
 
     def is_redacted_url(url: str | None) -> bool:
         return False
 
-    def redact_credentials(value: Any, skip: Collection[str] = ()) -> Any:
-        return value
-
     def redacted_names(value: Any, _name: str = "") -> list[str]:
         return []
 
+    def redact_credentials(value: Any, skip: Collection[str] = ()) -> Any:
+        raise CredentialRedactionError()
+
     def generate_config_for_log(config: GenerateConfig) -> GenerateConfig:
-        return config
+        raise CredentialRedactionError()
 
     def base_url_for_log(base_url: str | None) -> str | None:
-        return base_url
+        raise CredentialRedactionError()
 
     def model_args_for_log(
         model_args: dict[str, Any], as_plain: Callable[[Any], Any] = lambda x: x
     ) -> dict[str, Any]:
-        return model_args
+        raise CredentialRedactionError()
 
 
 def callable_name(value: Callable[..., Any]) -> str:
@@ -134,10 +148,31 @@ def redacts_credentials(info: SerializationInfo) -> bool:
     return isinstance(info.context, dict) and info.context.get(_REDACT_CONTEXT) is True
 
 
-def config_for_dump(config: Any, info: SerializationInfo, redact: bool = False) -> Any:
-    if isinstance(config, GenerateConfig) and (redact or redacts_credentials(info)):
+def config_for_dump(
+    config: Any, info: SerializationInfo, live_model: bool = False
+) -> Any:
+    # a live model's own dump is redacted only when inspect-ai can redact it
+    redact = redacts_credentials(info) or (live_model and _REDACTION_AVAILABLE)
+    if isinstance(config, GenerateConfig) and config.extra_headers and redact:
         return generate_config_for_log(config)
     return config
+
+
+def api_key_for_dump(api_key: Any) -> Any:
+    return redact_credentials({"api_key": api_key})["api_key"] if api_key else api_key
+
+
+def base_url_for_dump(base_url: Any) -> Any:
+    # only a URL with an `@` can hold user info
+    if isinstance(base_url, str) and "@" in base_url:
+        return base_url_for_log(base_url)
+    return base_url
+
+
+def model_args_for_dump(model_args: Any) -> Any:
+    if isinstance(model_args, dict) and model_args:
+        return model_args_for_log(model_args, as_plain=lambda args: args)
+    return model_args
 
 
 def model_dump(obj: BaseModel, redact: bool = False, **kwargs: Any) -> dict[str, Any]:
@@ -147,4 +182,9 @@ def model_dump(obj: BaseModel, redact: bool = False, **kwargs: Any) -> dict[str,
     """
     if redact:
         kwargs["context"] = {_REDACT_CONTEXT: True}
-    return obj.model_dump(**(MODEL_DUMP_ARGS | kwargs))
+    try:
+        return obj.model_dump(**(MODEL_DUMP_ARGS | kwargs))
+    except PydanticSerializationError as e:
+        if isinstance(e.__cause__, CredentialRedactionError):
+            raise e.__cause__ from None
+        raise
