@@ -10,7 +10,14 @@ from inspect_ai.tool import Tool, tool
 from inspect_flow._api import api as api_module
 from inspect_flow._launcher.launch import CheckLaunchResult
 from inspect_flow._runner.run import LaunchResult
-from inspect_flow._types.flow_types import FlowAgent, FlowSpec, FlowTask, not_given
+from inspect_flow._types.flow_types import (
+    FlowAgent,
+    FlowDefaults,
+    FlowModel,
+    FlowSpec,
+    FlowTask,
+    not_given,
+)
 from inspect_flow._util.data import LAST_LOG_DIR_KEY, read_data
 from inspect_flow.api import RunResult, check, config, init, load_spec, run, store_get
 
@@ -233,6 +240,34 @@ def test_inproc_run_with_credentialed_model_keeps_credentials_off_disk(
     assert "credentialed_agent" in shown
     assert "secret" not in shown
     assert "user:pass" not in shown
+
+
+def test_inproc_run_with_credentialed_flow_model_keeps_credentials_off_disk(
+    tmp_path: Path,
+) -> None:
+    model = FlowModel(
+        name="mockllm/model",
+        api_key="secret-key",
+        base_url="https://user:secret-pass@example.com/v1",
+        model_args={"auth_token": "secret-token"},
+        config=GenerateConfig(extra_headers={"Authorization": "Bearer secret-header"}),
+    )
+    log_dir = tmp_path / "logs"
+    spec = FlowSpec(
+        log_dir=str(log_dir),
+        store="none",
+        defaults=FlowDefaults(
+            config=GenerateConfig(extra_headers={"X-Api-Key": "secret-default"})
+        ),
+        tasks=[FlowTask(name=_TASK, model=model)],
+    )
+
+    result = run(spec=spec, base_dir=".")
+
+    assert result.success
+    for written in [(log_dir / "flow.yaml").read_text(), config(spec), str(spec)]:
+        assert "<redacted>" in written
+        assert "secret" not in written
 
 
 def test_run_dry_run_returns_result(tmp_path: Path) -> None:

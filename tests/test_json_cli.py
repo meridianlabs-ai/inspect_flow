@@ -39,6 +39,17 @@ def test_config_json(tmp_path: Path) -> None:
     assert data["tasks"][0]["name"].endswith("noop.py@noop")
 
 
+def test_config_json_redacts_model_credentials(tmp_path: Path) -> None:
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        f"log_dir: {tmp_path / 'logs'}\n"
+        f"tasks:\n  - name: {_TASK_ABS}\n"
+        "    model:\n      name: mockllm/mock-llm\n      api_key: secret\n"
+    )
+    data = _invoke_json(config_command, [str(spec_file), "--json"])
+    assert data["tasks"][0]["model"]["api_key"] == "<redacted>"
+
+
 def test_json_command_restores_display_state(tmp_path: Path) -> None:
     from inspect_flow._display.display import get_display, get_display_type
 

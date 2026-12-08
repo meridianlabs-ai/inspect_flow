@@ -181,7 +181,7 @@ logs/
 -   Flow passes the `log_dir` directly to Inspect AI `eval_set()` for evaluation log storage
 -   Inspect AI handles the actual evaluation log file naming and storage
 -   Log file naming conventions follow Inspect AI's standards (see [Inspect AI logging docs](https://inspect.aisi.org.uk/eval-logs.html#log-file-name))
--   Flow automatically saves the resolved configuration as `flow.yaml` in the log directory
+-   Flow automatically saves the resolved configuration as `flow.yaml` in the log directory. Model credentials (an `api_key`, a password in a `base_url`, credential `model_args` and request headers) are written as `<redacted>` or left out.
 -   Flow saves a snapshot of installed packages as `flow-requirements.txt`:
     - In **venv mode**: captures packages installed in the isolated environment
     - In **inproc mode**: captures packages from your current environment

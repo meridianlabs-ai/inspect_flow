@@ -10,9 +10,9 @@ from inspect_flow._util.console import flow_print
 from inspect_flow._util.pydantic_util import model_dump
 
 
-def config_to_yaml(spec: FlowSpec) -> str:
+def config_to_yaml(spec: FlowSpec, redact: bool = True) -> str:
     return yaml.dump(
-        model_dump(spec),
+        model_dump(spec, redact=redact),
         default_flow_style=False,
         sort_keys=False,
     )

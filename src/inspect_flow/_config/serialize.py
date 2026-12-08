@@ -50,6 +50,10 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     `validate_portable_spec` before dumping. YAML/JSON rendering is left to the
     caller.
 
+    `api_key` and `aws_*` entries of a model's `model_args` are left out, as
+    Inspect leaves them out of logs, so a reloaded model takes its keys from
+    the environment.
+
     Args:
         spec: The flow spec to dump.
 
@@ -64,8 +68,12 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
             position instead follows the data-coercion rule above and reloads
             as plain data), a non-finite float, or a `NotGiven` sentinel in an
             untyped mapping (including a user value of that exact shape, which
-            is indistinguishable on the wire), or a model whose credentials
-            Inspect redacted, passed directly or held by a registered object.
+            is indistinguishable on the wire), or a model credential, which
+            the dump redacts: a `FlowModel` `api_key`, user info in its
+            `base_url`, a credential in its `model_args` or request headers,
+            or the credentials of a live model, passed directly or held by a
+            registered object. Supply credentials through environment
+            variables instead.
     """
     # JSON-mode serialization silently degrades non-finite floats (kept in
     # FlowBase fields, nulled in untyped mappings, dropped entirely by nested
@@ -84,7 +92,7 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     # re-validation itself coerces (e.g. an unvalidated "1e999" becomes inf),
     # so check the verified values as well — symmetric with load_spec_data
     _reject_invalid_wire_data(model_dump(verified, mode="python"), path="")
-    canonical = model_dump(verified, fallback=_wire_fallback)
+    canonical = model_dump(verified, redact=True, fallback=_wire_fallback)
     # invariant on the exact returned value (the earlier walks inspect
     # intermediate forms, whose serialization pydantic may change)
     _reject_invalid_wire_data(canonical, path="")

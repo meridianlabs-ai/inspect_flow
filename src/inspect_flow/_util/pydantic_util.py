@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from inspect_ai._util.registry import (
@@ -7,21 +7,37 @@ from inspect_ai._util.registry import (
     registry_value,
 )
 from inspect_ai.model import GenerateConfig
-from pydantic import BaseModel
+from pydantic import BaseModel, SerializationInfo
 
 try:
-    from inspect_ai._util.redact import is_redacted_url, redacted_names
+    from inspect_ai._util.redact import (
+        is_redacted_url,
+        redact_credentials,
+        redacted_names,
+    )
     from inspect_ai.model._generate_config import generate_config_for_log
+    from inspect_ai.model._model_config import base_url_for_log, model_args_for_log
 except ImportError:  # inspect-ai < 0.3.295 records models unredacted
 
     def is_redacted_url(url: str | None) -> bool:
         return False
+
+    def redact_credentials(value: Any, skip: Collection[str] = ()) -> Any:
+        return value
 
     def redacted_names(value: Any, _name: str = "") -> list[str]:
         return []
 
     def generate_config_for_log(config: GenerateConfig) -> GenerateConfig:
         return config
+
+    def base_url_for_log(base_url: str | None) -> str | None:
+        return base_url
+
+    def model_args_for_log(
+        model_args: dict[str, Any], as_plain: Callable[[Any], Any] = lambda x: x
+    ) -> dict[str, Any]:
+        return model_args
 
 
 def callable_name(value: Callable[..., Any]) -> str:
@@ -67,7 +83,7 @@ def survives_round_trip(obj: Any) -> bool:
 
 
 REDACTED_CREDENTIALS_MESSAGE = (
-    "Inspect redacted a model credential here, so the model cannot be rebuilt "
+    "A model credential is redacted here, so the model cannot be rebuilt "
     "in another process. Supply the credentials through environment variables "
     "instead."
 )
@@ -111,6 +127,24 @@ MODEL_DUMP_ARGS = {
 }
 
 
-def model_dump(obj: BaseModel, **kwargs: Any) -> dict[str, Any]:
-    """Dump a Pydantic model to a dictionary using standard settings."""
+_REDACT_CONTEXT = "redact_credentials"
+
+
+def redacts_credentials(info: SerializationInfo) -> bool:
+    return isinstance(info.context, dict) and info.context.get(_REDACT_CONTEXT) is True
+
+
+def config_for_dump(config: Any, info: SerializationInfo, redact: bool = False) -> Any:
+    if isinstance(config, GenerateConfig) and (redact or redacts_credentials(info)):
+        return generate_config_for_log(config)
+    return config
+
+
+def model_dump(obj: BaseModel, redact: bool = False, **kwargs: Any) -> dict[str, Any]:
+    """Dump a Pydantic model to a dictionary using standard settings.
+
+    With `redact`, model credentials are redacted as Inspect redacts them in logs.
+    """
+    if redact:
+        kwargs["context"] = {_REDACT_CONTEXT: True}
     return obj.model_dump(**(MODEL_DUMP_ARGS | kwargs))

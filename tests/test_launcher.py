@@ -62,7 +62,7 @@ def test_launch_venv(mock_venv_subprocess: MockVenvSubprocess) -> None:
     # subprocess.Popen is called once to launch the Python process
     mock_venv_subprocess.popen.assert_called_once()
     args = mock_venv_subprocess.popen.call_args.args[0]
-    assert len(args) == 11
+    assert len(args) == 13
     assert str(args[0]).endswith("/.venv/bin/python")
     assert args[1] == str(
         (
@@ -72,12 +72,14 @@ def test_launch_venv(mock_venv_subprocess: MockVenvSubprocess) -> None:
     assert args[2] == "run"
     assert args[3] == "--file"
     assert "flow.yaml" in args[4]
-    assert args[5] == "--base-dir"
-    assert args[6] == Path.cwd().as_posix()
-    assert args[7] == "--log-level"
-    assert args[8] == DEFAULT_LOG_LEVEL
-    assert args[9] == "--display"
-    assert args[10] == DEFAULT_DISPLAY_TYPE
+    assert args[5] == "--spec-fd"
+    assert args[6] == "10"
+    assert args[7] == "--base-dir"
+    assert args[8] == Path.cwd().as_posix()
+    assert args[9] == "--log-level"
+    assert args[10] == DEFAULT_LOG_LEVEL
+    assert args[11] == "--display"
+    assert args[12] == DEFAULT_DISPLAY_TYPE
 
 
 @pytest.mark.parametrize("child_success", [True, False])

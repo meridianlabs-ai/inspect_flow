@@ -110,7 +110,7 @@ def get_task_ids_to_tasks(
         if task_id in task_ids:
             flow_task = tasks[i].flow_task
             if isinstance(flow_task, FlowTask):
-                task_json = model_dump(flow_task)
+                task_json = model_dump(flow_task, redact=True)
                 raise ValueError(f"Duplicate task found: {task_json}")
             else:
                 raise ValueError(f"Duplicate task found: {resolved_task}")

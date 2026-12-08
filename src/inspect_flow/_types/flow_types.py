@@ -54,6 +54,7 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     Field,
+    FieldSerializationInfo,
     PlainSerializer,
     SerializerFunctionWrapHandler,
     SkipValidation,
@@ -62,7 +63,14 @@ from pydantic import (
 )
 from typing_extensions import Self, override
 
-from inspect_flow._util.pydantic_util import generate_config_for_log, model_dump
+from inspect_flow._util.pydantic_util import (
+    base_url_for_log,
+    config_for_dump,
+    model_args_for_log,
+    model_dump,
+    redact_credentials,
+    redacts_credentials,
+)
 
 CreateArgs: TypeAlias = Mapping[str, Any]
 LogFilter: TypeAlias = Callable[[EvalLog], bool]
@@ -224,7 +232,7 @@ it, so the field never holds a string.
 class FlowBase(BaseModel, extra="forbid"):
     @override
     def __str__(self) -> str:
-        return str(model_dump(self))
+        return str(model_dump(self, redact=True))
 
     # An explicit not_given means unset. Keeping it out of model_fields_set
     # keeps it out of dumps, which keep other explicitly set values (even
@@ -307,6 +315,50 @@ class FlowModel(FlowBase):
         default=not_given,
         description="Optional. Metadata stored in the flow config. Not passed to the model.",
     )
+
+    @field_serializer("config", mode="wrap")
+    def _serialize_config(
+        self,
+        config: GenerateConfig | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        return handler(config_for_dump(config, info))
+
+    @field_serializer("base_url", mode="wrap")
+    def _serialize_base_url(
+        self,
+        base_url: str | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        if isinstance(base_url, str) and redacts_credentials(info):
+            base_url = base_url_for_log(base_url)
+        return handler(base_url)
+
+    @field_serializer("api_key", mode="wrap")
+    def _serialize_api_key(
+        self,
+        api_key: str | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        data = handler(api_key)
+        if redacts_credentials(info):
+            data = redact_credentials({"api_key": data})["api_key"]
+        return data
+
+    @field_serializer("model_args", mode="wrap")
+    def _serialize_model_args(
+        self,
+        model_args: CreateArgs | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        data = handler(model_args)
+        if isinstance(data, dict) and redacts_credentials(info):
+            data = model_args_for_log(data, as_plain=lambda args: args)
+        return data
 
 
 class FlowScorer(FlowBase):
@@ -692,14 +744,17 @@ class FlowTask(FlowBase, arbitrary_types_allowed=True):
 
     @field_serializer("config", mode="wrap")
     def _serialize_config(
-        self, config: GenerateConfig | NotGiven, handler: SerializerFunctionWrapHandler
+        self,
+        config: GenerateConfig | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
     ) -> Any:
         # the task defaults merge a live model's config, request headers
         # included, into this one; keep its credentials out of dumps, as Inspect
         # does for the model itself
-        if isinstance(self.model, Model) and isinstance(config, GenerateConfig):
-            config = generate_config_for_log(config)
-        return handler(config)
+        return handler(
+            config_for_dump(config, info, redact=isinstance(self.model, Model))
+        )
 
     @property
     def model_name(self) -> str | None | NotGiven:
@@ -1027,6 +1082,15 @@ class FlowDefaults(FlowBase):
         default=not_given,
         description="Task defaults for task name prefixes. E.g. `{'inspect_evals/': FTask(...)}`",
     )
+
+    @field_serializer("config", mode="wrap")
+    def _serialize_config(
+        self,
+        config: GenerateConfig | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        return handler(config_for_dump(config, info))
 
 
 class FlowDependencies(FlowBase):

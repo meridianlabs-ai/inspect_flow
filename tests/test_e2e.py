@@ -5,9 +5,10 @@ import pytest
 import yaml
 from click.testing import CliRunner
 from inspect_ai.log import list_eval_logs, read_eval_log
-from inspect_flow._api.api import load_spec
+from inspect_ai.model import GenerateConfig
+from inspect_flow._api.api import load_spec, run
 from inspect_flow._cli.main import flow
-from inspect_flow._types.flow_types import FlowInternal, FlowSpec
+from inspect_flow._types.flow_types import FlowInternal, FlowModel, FlowSpec, FlowTask
 
 from tests.test_helpers.log_helpers import init_test_logs, verify_test_logs
 
@@ -66,3 +67,37 @@ def test_local_e2e() -> None:
         assert "e2e_hook_ran" in (log.eval.tags or []), (
             f"hook tag missing from {log.location}; tags={log.eval.tags}"
         )
+
+
+@pytest.mark.slow
+def test_venv_run_gets_flow_model_credentials_without_writing_them() -> None:
+    log_dir = init_test_logs()
+    credentials = [
+        "secret-key",
+        "https://user:secret-pass@example.com/v1",
+        "secret-token",
+        "Bearer secret-header",
+    ]
+    model = FlowModel(
+        name="mockllm/model",
+        api_key=credentials[0],
+        base_url=credentials[1],
+        model_args={"auth_token": credentials[2]},
+        config=GenerateConfig(extra_headers={"Authorization": credentials[3]}),
+    )
+    spec = FlowSpec(
+        log_dir=log_dir,
+        execution_type="venv",
+        store=None,
+        tasks=[FlowTask(name="local_eval/model_credentials_task", model=model)],
+    )
+
+    result = run(spec, base_dir=str(Path(__file__).parent / "local_eval" / "flow"))
+
+    assert result.success
+    flow_yaml = (Path(log_dir) / "flow.yaml").read_text()
+    assert "<redacted>" in flow_yaml
+    assert "secret" not in flow_yaml
+    [log] = [read_eval_log(log) for log in list_eval_logs(log_dir)]
+    assert log.samples
+    assert log.samples[0].store["received"] == credentials

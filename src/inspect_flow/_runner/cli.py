@@ -37,7 +37,7 @@ CHECK_ACTIONS = {
 }
 
 
-def _read_config(config_file: str) -> FlowSpec:
+def _read_config(config_file: str | int) -> FlowSpec:
     with open(config_file, "r") as f:
         data = yaml.safe_load(f)
         return FlowSpec.model_validate(data, extra="forbid")
@@ -58,6 +58,12 @@ def _common_options(fn: click.decorators.FC) -> click.decorators.FC:
             readable=True,
             resolve_path=True,
         ),
+    )(fn)
+    fn = click.option(
+        "--spec-fd",
+        type=int,
+        default=None,
+        help="File descriptor to read the spec from instead of --file.",
     )(fn)
     fn = click.option(
         "--base-dir",
@@ -104,6 +110,7 @@ def runner() -> None:
 )
 def runner_run(
     file: str,
+    spec_fd: int | None,
     base_dir: str,
     log_level: str,
     display_type: DisplayType,
@@ -114,7 +121,7 @@ def runner_run(
     init_flow_logging(log_level=log_level)
     signal_ready_and_wait()
     set_display_type(display_type)
-    cfg = _read_config(file)
+    cfg = _read_config(file if spec_fd is None else spec_fd)
     if output_json:
         assert dry_run, "--json is only supported with --dry-run"
         with redirect_stdout(sys.stderr):
@@ -132,6 +139,7 @@ def runner_run(
 @_common_options
 def runner_check(
     file: str,
+    spec_fd: int | None,
     base_dir: str,
     log_level: str,
     display_type: DisplayType,
@@ -141,7 +149,7 @@ def runner_check(
     init_flow_logging(log_level=log_level)
     signal_ready_and_wait()
     set_display_type(display_type)
-    cfg = _read_config(file)
+    cfg = _read_config(file if spec_fd is None else spec_fd)
     if output_json:
         with redirect_stdout(sys.stderr):
             find_result = check_eval_set(cfg, base_dir=base_dir)

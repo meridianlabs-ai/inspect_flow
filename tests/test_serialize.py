@@ -247,7 +247,7 @@ def _yaml_transport(spec: FlowSpec) -> FlowSpec:
     # what a venv run does: check the spec, write flow.yaml, then validate it
     # in the child
     validate_portable_spec(spec)
-    return FlowSpec.model_validate(yaml.safe_load(config_to_yaml(spec)))
+    return FlowSpec.model_validate(yaml.safe_load(config_to_yaml(spec, redact=False)))
 
 
 def _credentialed_model() -> Model:
@@ -305,6 +305,47 @@ def test_transport_rejects_credentialed_model_encoded_by_merge(
         ValueError, match=r"tasks\[0\]\.solver\.args\.model\..*environment variables"
     ):
         transport(FlowSpec(tasks=[task]))
+
+
+_FLOW_MODEL_CREDENTIALS = {
+    "api_key": FlowModel(name="mockllm/model", api_key="secret"),
+    "base_url": FlowModel(name="mockllm/model", base_url="https://u:secret@host/v1"),
+    "model_args": FlowModel(name="mockllm/model", model_args={"auth_token": "secret"}),
+    "config": FlowModel(
+        name="mockllm/model",
+        config=GenerateConfig(extra_headers={"Authorization": "Bearer secret"}),
+    ),
+}
+
+
+@pytest.mark.parametrize("field", _FLOW_MODEL_CREDENTIALS)
+def test_dump_rejects_flow_model_credentials(field: str) -> None:
+    spec = FlowSpec(
+        tasks=[FlowTask(name="mod/task", model=_FLOW_MODEL_CREDENTIALS[field])]
+    )
+    with pytest.raises(
+        ValueError, match=rf"tasks\[0\]\.model\.{field}\b.*environment variables"
+    ):
+        dump_spec(spec)
+
+
+def test_dump_leaves_out_model_args_api_key() -> None:
+    model = FlowModel(
+        name="mockllm/model", model_args={"api_key": "secret", "region": "x"}
+    )
+    data = dump_spec(FlowSpec(tasks=[FlowTask(name="mod/task", model=model)]))
+    assert data["tasks"][0]["model"]["model_args"] == {"region": "x"}
+
+
+def test_venv_transport_keeps_flow_model_credentials() -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(name="mod/task", model=model)
+            for model in _FLOW_MODEL_CREDENTIALS.values()
+        ]
+    )
+    assert _yaml_transport(spec) == spec
+    assert "secret" not in config_to_yaml(spec)
 
 
 def test_load_rejects_credentialed_model_in_mapping() -> None:
@@ -403,6 +444,10 @@ from tests.test_serialize import model_tool
 tool = model_tool(get_model("mockllm/model", auth_token="secret"))
 agent = FlowAgent(name="react", args={"tools": [tool]})
 dump_spec(FlowSpec(tasks=[FlowTask(name="mod/task", solver=agent)]))
+from inspect_flow._config.write import config_to_yaml
+from tests.test_serialize import _FLOW_MODEL_CREDENTIALS
+models = _FLOW_MODEL_CREDENTIALS.values()
+config_to_yaml(FlowSpec(tasks=[FlowTask(name="mod/task", model=m) for m in models]))
 """
     subprocess.run([sys.executable, "-c", script], check=True)
 

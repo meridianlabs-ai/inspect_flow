@@ -351,7 +351,7 @@ def mock_venv_subprocess() -> Generator[MockVenvSubprocess, None, None]:
         patch("subprocess.run") as mock_run,
         patch("subprocess.Popen") as mock_popen,
         patch("os.read", side_effect=mock_os_read),
-        patch("os.write"),
+        patch("os.write", side_effect=lambda fd, data: len(data)),
         patch("os.close"),
         patch("os.pipe", return_value=(10, 11)),  # Return fake file descriptors
     ):
