@@ -446,7 +446,15 @@ def _apply_override_to_model(obj: _T, keys: list[str], value: str) -> _T:
         )
         update_value = getattr(override_model, keys[0])
     else:
-        update_value = _update_value(current_value, keys[1:], value)
+        # model_copy does not validate, so validate the new value through the
+        # owning model, with its own config and validators; otherwise a JSON value
+        # replacing a set field (e.g. a dict for a GenerateConfig) is stored as is
+        data = {name: getattr(obj, name) for name in obj.model_fields_set}
+        data.update(obj.model_extra or {})
+        data[keys[0]] = _update_value(current_value, keys[1:], value)
+        # by_name: the data is keyed by field name, also for aliased fields
+        override_model = type(obj).model_validate(data, by_name=True)
+        update_value = getattr(override_model, keys[0])
     return obj.model_copy(update={keys[0]: update_value})
 
 
