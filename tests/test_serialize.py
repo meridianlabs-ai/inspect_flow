@@ -390,9 +390,10 @@ def test_dump_nested_registered_objects_quickly() -> None:
 def test_dump_without_inspect_redaction() -> None:
     # inspect-ai before 0.3.295 has no redaction module: flow must still import
     # and dump a spec. Hide the module from flow's import only, since this
-    # inspect-ai needs it.
+    # inspect-ai and inspect-scout need it.
     script = """
 import sys
+import inspect_scout
 import inspect_ai._util.redact as redact
 sys.modules["inspect_ai._util.redact"] = None
 from inspect_flow.api import dump_spec
