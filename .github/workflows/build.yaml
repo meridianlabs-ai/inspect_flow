@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: meridianlabs-ai/actions/install-python-dependencies@ac865ef14d0e81d47748b1399bf8a7b5cee99a64 # main
+      - uses: meridianlabs-ai/actions/install-python-dependencies@ecd0304614b6f53087c247973a9f76422163b78c # main
         with:
           versions: locked
           python-version: ${{ matrix.python-version }}
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: meridianlabs-ai/actions/install-python-dependencies@ac865ef14d0e81d47748b1399bf8a7b5cee99a64 # main
+      - uses: meridianlabs-ai/actions/install-python-dependencies@ecd0304614b6f53087c247973a9f76422163b78c # main
         with:
           versions: locked
           python-version: ${{ matrix.python-version }}
@@ -72,7 +72,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: meridianlabs-ai/actions/install-python-dependencies@ac865ef14d0e81d47748b1399bf8a7b5cee99a64 # main
+      - uses: meridianlabs-ai/actions/install-python-dependencies@ecd0304614b6f53087c247973a9f76422163b78c # main
         with:
           versions: locked
           python-version: ${{ matrix.python-version }}
@@ -140,7 +140,7 @@ jobs:
       # The build toolchain that release.yaml uses, pinned with hashes. To
       # update the file, see release.yaml.
       - name: Install build toolchain
-        uses: meridianlabs-ai/actions/install-python-dependencies@ac865ef14d0e81d47748b1399bf8a7b5cee99a64 # main
+        uses: meridianlabs-ai/actions/install-python-dependencies@ecd0304614b6f53087c247973a9f76422163b78c # main
         with:
           versions: hashed-requirements
           python-version: ${{ matrix.python-version }}
@@ -157,7 +157,7 @@ jobs:
           echo "wheel=./${wheels[0]}" >> "$GITHUB_OUTPUT"
       # The locked runtime dependencies, without the dev group and without the
       # project, then the wheel with --no-deps.
-      - uses: meridianlabs-ai/actions/install-python-dependencies@ac865ef14d0e81d47748b1399bf8a7b5cee99a64 # main
+      - uses: meridianlabs-ai/actions/install-python-dependencies@ecd0304614b6f53087c247973a9f76422163b78c # main
         with:
           versions: locked
           python-version: ${{ matrix.python-version }}
@@ -180,7 +180,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: meridianlabs-ai/actions/install-python-dependencies@ac865ef14d0e81d47748b1399bf8a7b5cee99a64 # main
+      - uses: meridianlabs-ai/actions/install-python-dependencies@ecd0304614b6f53087c247973a9f76422163b78c # main
         with:
           versions: locked
           python-version: ${{ matrix.python-version }}
