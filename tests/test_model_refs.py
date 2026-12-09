@@ -1085,5 +1085,6 @@ def test_spec_fields_are_classified_for_models() -> None:
         "score_on_error",
         "sentinel_proxy",
         "tags",
+        "tamper_evident_store",
         "trace",
     ]

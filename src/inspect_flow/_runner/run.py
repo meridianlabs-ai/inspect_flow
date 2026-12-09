@@ -240,6 +240,7 @@ def run_eval_set(spec: FlowSpec, base_dir: str, dry_run: bool = False) -> Launch
             eval_set_id=default_none(options.eval_set_id),
             embed_viewer=default(options.embed_viewer, False),
             sentinel_proxy=default_none(options.sentinel_proxy),
+            tamper_evident_store=default_none(options.tamper_evident_store),
             retry_immediate=True,
             # kwargs= FlowSpec, FlowTask, and FlowModel allow setting the generate config
         )

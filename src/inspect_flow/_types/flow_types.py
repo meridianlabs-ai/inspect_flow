@@ -974,6 +974,11 @@ class FlowOptions(FlowBase):
         description="Whether to look for a sentinel sidecar behind each model's proxy, which then judges the agent's model calls. Off unless set: `off` (the default) never looks, `auto` uses a sidecar it finds, and `required` fails a task unless one is found. Only an Anthropic, OpenAI or OpenAI-compatible model whose base URL was set is probed. Experimental: not yet a stable API; may change without notice.",
     )
 
+    tamper_evident_store: str | None | NotGiven = Field(
+        default=not_given,
+        description="URL of the tamper-evident store (`s3://bucket/prefix`). Each sample writes its events there as it runs. Unset (the default) turns tamper-evident logs off. Experimental: not yet a stable API; may change without notice.",
+    )
+
     bundle_url_mappings: dict[str, str] | None | NotGiven = Field(
         default=not_given,
         description="Replacements applied to `bundle_dir` to generate a URL. If provided and `bundle_dir` is set, the mapped URL will be written to stdout.",
