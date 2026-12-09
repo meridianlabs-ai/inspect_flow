@@ -1267,6 +1267,7 @@ def test_eval_set_args(mock_eval_set: MagicMock) -> None:
             acp_server=8080,
             ctl_server="keep-alive",
             sentinel_proxy="auto",
+            tamper_evident_store="s3://bucket/prefix",
         ),
         tasks=[
             task_file + "@noop",
@@ -1328,6 +1329,7 @@ def test_eval_set_args(mock_eval_set: MagicMock) -> None:
     assert call_args.kwargs["acp_server"] == spec.options.acp_server
     assert call_args.kwargs["ctl_server"] == spec.options.ctl_server
     assert call_args.kwargs["sentinel_proxy"] == spec.options.sentinel_proxy
+    assert call_args.kwargs["tamper_evident_store"] == spec.options.tamper_evident_store
 
 
 def test_eval_set_scanner_config(mock_eval_set: MagicMock) -> None:

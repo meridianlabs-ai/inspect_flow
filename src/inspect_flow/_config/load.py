@@ -439,22 +439,23 @@ def _update_value(current_value: Any, keys: list[str], value: str) -> Any:
 def _apply_override_to_model(obj: _T, keys: list[str], value: str) -> _T:
     current_value = getattr(obj, keys[0], not_given)
     if isinstance(current_value, NotGiven):
-        update_value = _override_value(keys[1:], value)
+        # To support nested pydantic objects, need to figure out the field type for the override.
+        # Use model_validate to do that.
+        override_model = type(obj).model_validate(
+            _override_value(keys, value), extra="forbid"
+        )
+        update_value = getattr(override_model, keys[0])
     else:
-        update_value = _update_value(current_value, keys[1:], value)
-    # validate through the model, so the field keeps its declared type (a dict
-    # override of a model field becomes that model); the other fields come from
-    # the object, for validators that compare fields, and only the overridden
-    # field is taken back
-    siblings = {
-        name: getattr(obj, name)
-        for name, field in type(obj).model_fields.items()
-        if name != keys[0] and (name in obj.model_fields_set or field.is_required())
-    }
-    override_model = type(obj).model_validate(
-        {**siblings, keys[0]: update_value}, extra="forbid"
-    )
-    return obj.model_copy(update={keys[0]: getattr(override_model, keys[0])})
+        # model_copy does not validate, so validate the new value through the
+        # owning model, with its own config and validators; otherwise a JSON value
+        # replacing a set field (e.g. a dict for a GenerateConfig) is stored as is
+        data = {name: getattr(obj, name) for name in obj.model_fields_set}
+        data.update(obj.model_extra or {})
+        data[keys[0]] = _update_value(current_value, keys[1:], value)
+        # by_name: the data is keyed by field name, also for aliased fields
+        override_model = type(obj).model_validate(data, by_name=True)
+        update_value = getattr(override_model, keys[0])
+    return obj.model_copy(update={keys[0]: update_value})
 
 
 def _apply_override_to_dict(
