@@ -11,6 +11,7 @@ from inspect_flow._cli.run import run_command
 from inspect_flow._cli.store import store_command
 from inspect_flow._util.constants import EXIT_INCOMPLETE
 from inspect_flow._util.subprocess_util import RUN_RESULT_FILE_ENV
+from pydantic import ValidationError
 
 from tests.conftest import MockVenvSubprocess
 
@@ -88,6 +89,37 @@ def test_override_of_set_field_redacts_credentials(
     for text in written:
         assert text.count("<redacted>") == 3
         assert "secret" not in text
+
+
+def test_override_with_invalid_factory_args_fails(
+    tmp_path: Path, mock_venv_subprocess: MockVenvSubprocess
+) -> None:
+    log_dir = tmp_path / "logs"
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        f"log_dir: {log_dir}\n"
+        "defaults:\n  model:\n    factory:\n      factory: mockllm/model\n"
+        "      args:\n        a: 1\n"
+        f"tasks:\n  - name: {_TASK_ABS}\n    model: mockllm/mock-llm\n"
+    )
+    args = [
+        str(spec_file),
+        "--set",
+        'defaults.model.factory.args=[{"api_key": "secret"}]',
+    ]
+    _mock_venv_json_result(mock_venv_subprocess, {"tasks": []})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        outputs = [
+            CliRunner().invoke(config_command, args),
+            CliRunner().invoke(config_command, [*args, "--json"]),
+            CliRunner().invoke(run_command, [*args, "--venv", "--dry-run", "--json"]),
+        ]
+    # the error shows the value given on the command line; nothing is written
+    for result in outputs:
+        assert isinstance(result.exception, ValidationError)
+        assert "args must be a mapping" in str(result.exception)
+    assert not (log_dir / "flow.yaml").exists()
 
 
 def test_json_command_restores_display_state(tmp_path: Path) -> None:

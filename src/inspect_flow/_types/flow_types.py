@@ -563,6 +563,9 @@ class FlowFactory(BaseModel, Generic[R], arbitrary_types_allowed=True):
         # union validation can fall through to the next candidate (e.g. NotGiven).
         if not isinstance(value, dict) or "factory" not in value:
             raise ValueError("Expected a FlowFactory instance or dict with 'factory'")
+        # __init__ stores field data as given, so the args type is checked here
+        if not isinstance(value.get("args", {}), Mapping):
+            raise ValueError("FlowFactory args must be a mapping of argument names")
         return handler(value)
 
     @overload

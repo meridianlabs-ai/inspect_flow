@@ -93,7 +93,7 @@ def test_launch_venv_reports_child_exit_before_spec_read(
 
     mock_venv_subprocess.popen.return_value.returncode = 1
     with (
-        patch("os.pipe", side_effect=[(10, 11), (12, 13), (14, 15)]),
+        patch("os.pipe", side_effect=[(1010, 1011), (1012, 1013), (1014, 1015)]),
         patch("os.write", side_effect=write),
         patch("os.close") as close,
         pytest.raises(subprocess.CalledProcessError),
@@ -108,7 +108,34 @@ def test_launch_venv_reports_child_exit_before_spec_read(
         )
 
     mock_venv_subprocess.popen.return_value.wait.assert_called_once()
-    close.assert_any_call(15)  # the spec pipe's write end
+    close.assert_any_call(1015)  # the spec pipe's write end
+
+
+@pytest.mark.parametrize("failure", ["popen", "no_ready_signal"])
+def test_launch_venv_closes_spec_pipe_when_start_fails(
+    mock_venv_subprocess: MockVenvSubprocess, tmp_path: Path, failure: str
+) -> None:
+    if failure == "popen":
+        mock_venv_subprocess.popen.side_effect = OSError("cannot start")
+    with (
+        patch("os.pipe", side_effect=[(1010, 1011), (1012, 1013), (1014, 1015)]),
+        # a child that exits before it is ready closes its end: EOF
+        patch("os.read", return_value=b""),
+        patch("os.close") as close,
+        pytest.raises((OSError, AssertionError)),
+    ):
+        launch(
+            spec=FlowSpec(
+                execution_type="venv",
+                log_dir=str(tmp_path / "logs"),
+                tasks=[FlowTask(name="task_name")],
+            ),
+            base_dir=".",
+        )
+
+    closed = [c.args[0] for c in close.call_args_list]
+    assert closed.count(1014) == 1  # the spec pipe's read end
+    assert closed.count(1015) == 1  # and its write end
 
 
 def test_launch_venv_keeps_credentials_off_disk(
