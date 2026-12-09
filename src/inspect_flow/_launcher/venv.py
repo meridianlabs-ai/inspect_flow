@@ -42,7 +42,6 @@ from inspect_flow._util.subprocess_util import (
     SpawnResult,
     read_run_result,
     run_with_logging,
-    write_and_close,
 )
 
 logger = getLogger(__name__)
@@ -149,7 +148,6 @@ def _venv_spawn(
         # The child reads the spec from a pipe: flow.yaml has its model
         # credentials redacted, and they must not be written to disk
         spec_r, spec_w = os.pipe()
-        started = False
 
         # Per-run path (in temp_dir) the child writes its result flag to: the
         # success flag for `run`, the completeness flag for `check`. Either way an
@@ -157,46 +155,39 @@ def _venv_spawn(
         result_path = Path(temp_dir) / "run_result.json"
         env[RUN_RESULT_FILE_ENV] = str(result_path)
 
-        try:
-            process = subprocess.Popen(
-                [
-                    python_path,
-                    str(run_path),
-                    subcommand,
-                    "--file",
-                    file,
-                    "--spec-fd",
-                    str(spec_r),
-                    *args,
-                ],
-                env=env,
-                pass_fds=(child_ready_w, parent_ack_r, spec_r),
-            )
-            started = True
+        process = subprocess.Popen(
+            [
+                python_path,
+                str(run_path),
+                subcommand,
+                "--file",
+                file,
+                "--spec-fd",
+                str(spec_r),
+                *args,
+            ],
+            env=env,
+            pass_fds=(child_ready_w, parent_ack_r, spec_r),
+        )
 
-            # Close the ends we don't use in parent
-            os.close(spec_r)
-            os.close(child_ready_w)
-            os.close(parent_ack_r)
+        # Close the ends we don't use in parent
+        os.close(spec_r)
+        os.close(child_ready_w)
+        os.close(parent_ack_r)
 
-            # Wait for child to signal ready
-            bytes = os.read(child_ready_r, 1)
-            assert bytes == b"r", f"parent got bytes {bytes} instead of b'r'"
-            os.close(child_ready_r)
+        # Wait for child to signal ready
+        bytes = os.read(child_ready_r, 1)
+        assert bytes == b"r", f"parent got bytes {bytes} instead of b'r'"
+        os.close(child_ready_r)
 
-            # Signal child to continue
-            os.write(parent_ack_w, b"g")
-            os.close(parent_ack_w)
-        except BaseException:
-            # the spec pipe holds credentials: close the ends still open
-            if not started:
-                os.close(spec_r)
-            os.close(spec_w)
-            raise
+        # Signal child to continue
+        os.write(parent_ack_w, b"g")
+        os.close(parent_ack_w)
 
         # The child reads the spec once acknowledged
         try:
-            write_and_close(spec_w, spec_yaml)
+            with open(spec_w, "wb") as spec_file:
+                spec_file.write(spec_yaml)
         except BrokenPipeError:
             # the child exited before reading it; its exit status is reported below
             pass

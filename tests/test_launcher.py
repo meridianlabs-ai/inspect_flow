@@ -74,7 +74,7 @@ def test_launch_venv(mock_venv_subprocess: MockVenvSubprocess) -> None:
     assert args[3] == "--file"
     assert "flow.yaml" in args[4]
     assert args[5] == "--spec-fd"
-    assert args[6] == "10"
+    assert args[6].isdigit()
     assert args[7] == "--base-dir"
     assert args[8] == Path.cwd().as_posix()
     assert args[9] == "--log-level"
@@ -86,18 +86,9 @@ def test_launch_venv(mock_venv_subprocess: MockVenvSubprocess) -> None:
 def test_launch_venv_reports_child_exit_before_spec_read(
     mock_venv_subprocess: MockVenvSubprocess, tmp_path: Path
 ) -> None:
-    def write(fd: int, data: bytes) -> int:
-        if bytes(data) == b"g":
-            return 1
-        raise BrokenPipeError()
-
+    # the mock child never reads the spec, so writing it fails with a broken pipe
     mock_venv_subprocess.popen.return_value.returncode = 1
-    with (
-        patch("os.pipe", side_effect=[(1010, 1011), (1012, 1013), (1014, 1015)]),
-        patch("os.write", side_effect=write),
-        patch("os.close") as close,
-        pytest.raises(subprocess.CalledProcessError),
-    ):
+    with pytest.raises(subprocess.CalledProcessError):
         launch(
             spec=FlowSpec(
                 execution_type="venv",
@@ -108,34 +99,6 @@ def test_launch_venv_reports_child_exit_before_spec_read(
         )
 
     mock_venv_subprocess.popen.return_value.wait.assert_called_once()
-    close.assert_any_call(1015)  # the spec pipe's write end
-
-
-@pytest.mark.parametrize("failure", ["popen", "no_ready_signal"])
-def test_launch_venv_closes_spec_pipe_when_start_fails(
-    mock_venv_subprocess: MockVenvSubprocess, tmp_path: Path, failure: str
-) -> None:
-    if failure == "popen":
-        mock_venv_subprocess.popen.side_effect = OSError("cannot start")
-    with (
-        patch("os.pipe", side_effect=[(1010, 1011), (1012, 1013), (1014, 1015)]),
-        # a child that exits before it is ready closes its end: EOF
-        patch("os.read", return_value=b""),
-        patch("os.close") as close,
-        pytest.raises((OSError, AssertionError)),
-    ):
-        launch(
-            spec=FlowSpec(
-                execution_type="venv",
-                log_dir=str(tmp_path / "logs"),
-                tasks=[FlowTask(name="task_name")],
-            ),
-            base_dir=".",
-        )
-
-    closed = [c.args[0] for c in close.call_args_list]
-    assert closed.count(1014) == 1  # the spec pipe's read end
-    assert closed.count(1015) == 1  # and its write end
 
 
 def test_launch_venv_keeps_credentials_off_disk(
@@ -150,34 +113,32 @@ def test_launch_venv_keeps_credentials_off_disk(
         config=GenerateConfig(extra_headers={"Authorization": "Bearer secret-header"}),
     )
     on_disk: list[str] = []
+    spec_fds: list[int] = []
 
-    def read_flow_yaml(args: list[str], **kwargs: object) -> object:
+    def start_child(args: list[str], **kwargs: object) -> object:
         on_disk.append(Path(args[args.index("--file") + 1]).read_text())
+        # keep the spec pipe's read end open, as the child does
+        spec_fds.append(os.dup(int(args[args.index("--spec-fd") + 1])))
         return DEFAULT
 
-    piped: list[bytes] = []
-
-    def write(fd: int, data: bytes) -> int:
-        piped.append(bytes(data))
-        return len(data)
-
-    mock_venv_subprocess.popen.side_effect = read_flow_yaml
-    with patch("os.write", side_effect=write):
-        launch(
-            spec=FlowSpec(
-                execution_type="venv",
-                log_dir=str(tmp_path / "logs"),
-                tasks=[FlowTask(name="task_name", model=model)],
-            ),
-            base_dir=".",
-        )
+    mock_venv_subprocess.popen.side_effect = start_child
+    launch(
+        spec=FlowSpec(
+            execution_type="venv",
+            log_dir=str(tmp_path / "logs"),
+            tasks=[FlowTask(name="task_name", model=model)],
+        ),
+        base_dir=".",
+    )
 
     # what the parent wrote before starting the child
     [flow_yaml] = on_disk
     assert "<redacted>" in flow_yaml
     assert not any(secret in flow_yaml for secret in secrets)
     # what the child reads instead
-    spec_text = b"".join(piped).decode()
+    [spec_fd] = spec_fds
+    with open(spec_fd) as spec_file:
+        spec_text = spec_file.read()
     assert all(secret in spec_text for secret in secrets)
 
 

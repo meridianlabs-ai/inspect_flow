@@ -1,4 +1,3 @@
-import functools
 import json
 import logging
 import shutil
@@ -15,7 +14,7 @@ from inspect_ai._util.error import PrerequisiteError
 from inspect_ai._util.logger import LogHandler, LogHandlerVar, _logHandler
 from inspect_ai.agent import Agent
 from inspect_ai.approval._policy import ApprovalPolicyConfig, ApproverPolicyConfig
-from inspect_ai.model import GenerateConfig, Model, ModelName, ModelOutput, get_model
+from inspect_ai.model import GenerateConfig, Model, ModelName, ModelOutput
 from inspect_ai.review._policy import ReviewerPolicyConfig, ReviewPolicyConfig
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import SandboxEnvironmentSpec
@@ -1550,12 +1549,8 @@ def test_no_log_dir() -> None:
             api_key="secret-key",
             base_url="https://u:secret-pass@example.com/v1",
         ),
-        # refused on writes, which must not hide the duplicate
-        FlowModel(
-            factory=functools.partial(get_model, "mockllm/model1", api_key="secret")
-        ),
     ],
-    ids=["name", "credentials", "refused_factory"],
+    ids=["name", "credentials"],
 )
 def test_duplicate_task_identifier(model: str | FlowModel) -> None:
     log_dir = init_test_logs()

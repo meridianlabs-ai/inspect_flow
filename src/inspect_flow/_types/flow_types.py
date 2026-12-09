@@ -59,13 +59,13 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     SkipValidation,
     field_serializer,
+    field_validator,
     model_validator,
 )
 from typing_extensions import Self, override
 
 from inspect_flow._util.pydantic_util import (
     UNSUPPORTED_MODEL_FACTORY,
-    CredentialRedactionError,
     api_key_for_dump,
     base_url_for_dump,
     config_for_dump,
@@ -73,10 +73,8 @@ from inspect_flow._util.pydantic_util import (
     model_dump,
     model_factory_for_dump,
     plain_mappings,
-    portable,
     redacted,
     redacting,
-    refuse,
 )
 
 CreateArgs: TypeAlias = Mapping[str, Any]
@@ -239,11 +237,7 @@ it, so the field never holds a string.
 class FlowBase(BaseModel, extra="forbid"):
     @override
     def __str__(self) -> str:
-        # str() appears in error messages, so it must not raise
-        try:
-            return str(model_dump(self, redact=True))
-        except CredentialRedactionError as error:
-            return f"{type(self).__name__} ({error})"
+        return str(model_dump(self, redact=True))
 
     # An explicit not_given means unset. Keeping it out of model_fields_set
     # keeps it out of dumps, which keep other explicitly set values (even
@@ -363,6 +357,17 @@ class FlowModel(FlowBase):
     ) -> Any:
         return model_args_serialized(model_args, handler, info)
 
+    @field_validator("factory")
+    @classmethod
+    def _validate_factory(cls, factory: Any) -> Any:
+        # any other factory may hold credentials in state that Flow cannot find
+        target = factory.factory if isinstance(factory, FlowFactory) else factory
+        if not isinstance(target, str | NotGiven | None) and not inspect.isfunction(
+            target
+        ):
+            raise ValueError(UNSUPPORTED_MODEL_FACTORY)
+        return factory
+
     @field_serializer("factory", mode="wrap")
     def _serialize_factory(
         self,
@@ -371,22 +376,12 @@ class FlowModel(FlowBase):
         info: FieldSerializationInfo,
     ) -> Any:
         flow_factory = isinstance(factory, FlowFactory)
-        target = factory.factory if flow_factory else factory
-        allowed = isinstance(target, str | NotGiven | None) or inspect.isfunction(
-            target
-        )
-        # any other factory may hold credentials in state that Flow cannot find;
-        # refuse before serializing it, which may itself fail
-        if not allowed and refuse(
-            info, CredentialRedactionError(UNSUPPORTED_MODEL_FACTORY)
-        ):
-            return None
         if flow_factory and redacting(info):
             factory = factory.model_copy(update={"args": plain_mappings(factory.args)})
         return redacted(
             info,
             handler(factory),
-            lambda data: model_factory_for_dump(data, flow_factory, portable(info)),
+            lambda data: model_factory_for_dump(data, flow_factory),
         )
 
 
@@ -563,9 +558,6 @@ class FlowFactory(BaseModel, Generic[R], arbitrary_types_allowed=True):
         # union validation can fall through to the next candidate (e.g. NotGiven).
         if not isinstance(value, dict) or "factory" not in value:
             raise ValueError("Expected a FlowFactory instance or dict with 'factory'")
-        # __init__ stores field data as given, so the args type is checked here
-        if not isinstance(value.get("args", {}), Mapping):
-            raise ValueError("FlowFactory args must be a mapping of argument names")
         return handler(value)
 
     @overload
@@ -585,9 +577,10 @@ class FlowFactory(BaseModel, Generic[R], arbitrary_types_allowed=True):
         if not pos_args and set(kw_args.keys()) <= {"args"}:
             # Pydantic calls __init__ with field data during validation. Set fields
             # directly to break the cycle — calling super().__init__() would recurse.
-            object.__setattr__(
-                self, "__dict__", {"factory": factory, "args": kw_args.get("args", {})}
-            )
+            args = kw_args.get("args", {})
+            if not isinstance(args, Mapping):
+                raise ValueError("FlowFactory args must be a mapping of argument names")
+            object.__setattr__(self, "__dict__", {"factory": factory, "args": args})
             object.__setattr__(self, "__pydantic_fields_set__", {"factory", "args"})
             object.__setattr__(self, "__pydantic_extra__", None)
         elif isinstance(factory, str):

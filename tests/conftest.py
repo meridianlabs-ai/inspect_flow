@@ -338,7 +338,10 @@ class MockVenvSubprocess:
 def mock_venv_subprocess() -> Generator[MockVenvSubprocess, None, None]:
     """Mock subprocess.run and subprocess.Popen for venv launch tests.
 
-    Also mocks os.read to handle the parent-child synchronization pipes.
+    Also mocks os.read and os.write to handle the parent-child synchronization
+    pipes. The pipes are real, so the parent closes them; with no child reading,
+    the parent's write of the spec fails with a broken pipe, as when a child
+    exits early.
     """
     import subprocess
 
@@ -351,9 +354,7 @@ def mock_venv_subprocess() -> Generator[MockVenvSubprocess, None, None]:
         patch("subprocess.run") as mock_run,
         patch("subprocess.Popen") as mock_popen,
         patch("os.read", side_effect=mock_os_read),
-        patch("os.write", side_effect=lambda fd, data: len(data)),
-        patch("os.close"),
-        patch("os.pipe", return_value=(10, 11)),  # Return fake file descriptors
+        patch("os.write"),
     ):
         # Configure subprocess.run to return success
         mock_run.return_value = subprocess.CompletedProcess(

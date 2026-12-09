@@ -68,9 +68,9 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
             the dump redacts: a `FlowModel` `api_key`, user info in its
             `base_url`, a credential in its `model_args` (or factory args
             or a task's `extra_args.model`), such as `api_key` or `aws_*`,
-            or in its request headers, or the credentials of a live model, passed directly or held by a
-            registered object. Supply credentials through environment
-            variables instead.
+            or in its request headers, or the credentials of a live model,
+            passed directly or held by a registered object. Supply
+            credentials through environment variables instead.
     """
     # JSON-mode serialization silently degrades non-finite floats (kept in
     # FlowBase fields, nulled in untyped mappings, dropped entirely by nested
@@ -82,7 +82,7 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     )
     # redact before revalidation, which turns a Flow object in an untyped
     # field into a plain dict that the redacting dump no longer recognizes
-    data = model_dump(spec, redact=True, portable=True, fallback=_wire_fallback)
+    data = model_dump(spec, redact=True, fallback=_wire_fallback)
     # return the re-dump of the re-validated spec, so the output is canonical
     # by construction: a coercible value assigned without validation (pydantic
     # does not validate on assignment) normalizes instead of leaking its
@@ -91,9 +91,7 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
     # re-validation itself coerces (e.g. an unvalidated "1e999" becomes inf),
     # so check the verified values as well — symmetric with load_spec_data
     _reject_invalid_wire_data(model_dump(verified, mode="python"), path="")
-    canonical = model_dump(
-        verified, redact=True, portable=True, fallback=_wire_fallback
-    )
+    canonical = model_dump(verified, redact=True, fallback=_wire_fallback)
     # invariant on the exact returned value (the earlier walks inspect
     # intermediate forms, whose serialization pydantic may change)
     _reject_invalid_wire_data(canonical, path="")
