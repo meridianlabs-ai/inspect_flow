@@ -109,7 +109,7 @@ def get_task_ids_to_tasks(
         if task_id in task_ids:
             flow_task = tasks[i].flow_task
             if isinstance(flow_task, FlowTask):
-                # str() redacts credentials and shows a refusal instead of raising
+                # str() redacts credentials
                 raise ValueError(f"Duplicate task found: {flow_task}")
             else:
                 raise ValueError(f"Duplicate task found: {resolved_task}")

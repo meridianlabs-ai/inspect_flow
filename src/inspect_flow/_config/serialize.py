@@ -119,7 +119,7 @@ def load_spec_data(data: Mapping[str, Any]) -> FlowSpec:
 
     Raises:
         ValueError: If the data contains a `NotGiven` sentinel, a non-finite
-            float or a model whose credentials Inspect redacted, or fails spec
+            float or a model credential redaction marker, or fails spec
             validation.
     """
     _reject_invalid_wire_data(data, path="")
