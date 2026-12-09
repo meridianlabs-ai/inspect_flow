@@ -10,10 +10,8 @@ on:
       - "release/**"
   workflow_dispatch:
 
-# Read-only for every job that runs code from the checkout: an agent may land
-# build and dependency configuration (pyproject.toml, uv.lock; the tier-2
-# opt-in, meridianlabs-ai/agents design/executed-paths-residual.md), and these
-# jobs run it.
+# Read-only: these jobs run code from the checkout, including a pull request's
+# build and dependency configuration (pyproject.toml, uv.lock).
 permissions:
   contents: read
 
@@ -102,10 +100,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # uv installs what uv.lock names, from where it names it. An agent may
-      # land uv.lock (tier 2) but not this check (.github/, tier 1). The
-      # runner's own Python reads the lock before anything from the checkout
-      # runs, here in a required check.
+      # uv installs what uv.lock names, from where it names it. The runner's
+      # own Python reads the lock before anything from the checkout runs, here
+      # in a required check.
       - name: Check uv.lock package sources
         shell: python3 {0}
         run: |
