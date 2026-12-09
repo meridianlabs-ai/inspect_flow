@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.18.0](https://github.com/meridianlabs-ai/inspect_flow/compare/v0.17.1...v0.18.0) (2026-12-09)
+
+
+### Features
+
+* add FlowOptions.tamper_evident_store for inspect-ai 0.3.296 ([#1027](https://github.com/meridianlabs-ai/inspect_flow/issues/1027)) ([3da3cfe](https://github.com/meridianlabs-ai/inspect_flow/commit/3da3cfecef4efc25fbfd296ba3a78db82f30aad2))
+
+
+### Bug Fixes
+
+* keep FlowModel credentials out of flow.yaml and config output ([#1023](https://github.com/meridianlabs-ai/inspect_flow/issues/1023)) ([6dd10d7](https://github.com/meridianlabs-ai/inspect_flow/commit/6dd10d7b28355e6a3e1b14111a62a448b9309e9f))
+* keep model credentials off disk with inspect-ai 0.3.295 ([#1016](https://github.com/meridianlabs-ai/inspect_flow/issues/1016)) ([dedaf92](https://github.com/meridianlabs-ai/inspect_flow/commit/dedaf92d5b7b4fa2eeb1ec0cbf13fc23bfade6f8))
+* validate --set overrides that replace a field already set in the spec ([#1010](https://github.com/meridianlabs-ai/inspect_flow/issues/1010)) ([ce27876](https://github.com/meridianlabs-ai/inspect_flow/commit/ce27876d9ebc4aeedd76cb20651dcd7a0079e251))
+
 ## [0.17.1](https://github.com/meridianlabs-ai/inspect_flow/compare/v0.17.0...v0.17.1) (2026-12-02)
 
 
