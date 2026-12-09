@@ -443,15 +443,16 @@ def _apply_override_to_model(obj: _T, keys: list[str], value: str) -> _T:
     else:
         update_value = _update_value(current_value, keys[1:], value)
     # validate through the model, so the field keeps its declared type (a dict
-    # override of a model field becomes that model); the model's required
-    # fields come from the object, and only the overridden field is taken back
-    required = {
+    # override of a model field becomes that model); the other fields come from
+    # the object, for validators that compare fields, and only the overridden
+    # field is taken back
+    siblings = {
         name: getattr(obj, name)
         for name, field in type(obj).model_fields.items()
-        if field.is_required() and name != keys[0]
+        if name != keys[0] and (name in obj.model_fields_set or field.is_required())
     }
     override_model = type(obj).model_validate(
-        {**required, keys[0]: update_value}, extra="forbid"
+        {**siblings, keys[0]: update_value}, extra="forbid"
     )
     return obj.model_copy(update={keys[0]: getattr(override_model, keys[0])})
 

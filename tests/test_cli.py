@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -212,6 +213,35 @@ def test_override_of_set_field_must_validate() -> None:
     spec = FlowSpec(defaults=FlowDefaults(config=GenerateConfig(temperature=0.5)))
     with pytest.raises(ValidationError, match="temperature"):
         _apply_overrides(spec, ['defaults.config={"temperature": "hot"}'])
+
+
+@pytest.mark.parametrize(("start", "valid"), [(260, True), (350, False)])
+def test_override_validates_against_set_siblings(
+    tmp_path: Path, start: int, valid: bool
+) -> None:
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        "defaults:\n  config:\n    adaptive_connections:\n"
+        "      min: 200\n      start: 250\n      max: 300\n"
+        "tasks:\n  - mod/task\n"
+    )
+    result = CliRunner().invoke(
+        config_command,
+        [
+            str(spec_file),
+            "--set",
+            f"defaults.config.adaptive_connections.start={start}",
+            "--json",
+        ],
+    )
+    if valid:
+        assert result.exit_code == 0, result.output
+        [task] = json.loads(result.output)["tasks"]
+        concurrency = task["config"]["adaptive_connections"]
+        assert concurrency == {"min": 200, "start": start, "max": 300}
+    else:
+        assert isinstance(result.exception, ValidationError)
+        assert "must be within [min=200, max=300]" in str(result.exception)
 
 
 def test_check_command_disables_log_dir_create_unique() -> None:
