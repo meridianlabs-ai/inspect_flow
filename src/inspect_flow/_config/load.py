@@ -8,7 +8,7 @@ from typing import Any, Callable, Sequence, TypeAlias, TypeVar
 import yaml
 from attr import dataclass, field
 from inspect_ai._util.file import absolute_file_path, exists, file, filesystem
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel
 from pydantic_core import ValidationError
 
 from inspect_flow._config.defaults import apply_defaults
@@ -446,31 +446,16 @@ def _apply_override_to_model(obj: _T, keys: list[str], value: str) -> _T:
         )
         update_value = getattr(override_model, keys[0])
     else:
-        # model_copy does not validate, so validate against the field type here;
-        # otherwise a JSON value replacing a set field (e.g. a dict for a
-        # GenerateConfig) would be stored as is
-        update_value = _validate_field_value(
-            type(obj), keys[0], _update_value(current_value, keys[1:], value)
-        )
+        # model_copy does not validate, so validate the new value through the
+        # owning model, with its own config and validators; otherwise a JSON value
+        # replacing a set field (e.g. a dict for a GenerateConfig) is stored as is
+        data = {name: getattr(obj, name) for name in obj.model_fields_set}
+        data.update(obj.model_extra or {})
+        data[keys[0]] = _update_value(current_value, keys[1:], value)
+        # by_name: the data is keyed by field name, also for aliased fields
+        override_model = type(obj).model_validate(data, by_name=True)
+        update_value = getattr(override_model, keys[0])
     return obj.model_copy(update={keys[0]: update_value})
-
-
-def _validate_field_value(model: type[BaseModel], name: str, value: Any) -> Any:
-    if name not in model.model_fields:
-        # an extra that the model permits (e.g. an x- extension of a Compose
-        # model) has no declared type to validate against
-        return value
-    # a model declared before the types it references (e.g. FlowSolver before
-    # FlowFactory) can still hold forward references in its fields after it was
-    # validated as part of another model, so resolve them in its own module
-    model.model_rebuild()
-    annotation = model.model_fields[name].rebuild_annotation()
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        # a model type carries its own config, and TypeAdapter rejects a config for it
-        return annotation.model_validate(value, extra="forbid")
-    return TypeAdapter(
-        annotation, config=ConfigDict(arbitrary_types_allowed=True)
-    ).validate_python(value, extra="forbid")
 
 
 def _apply_override_to_dict(

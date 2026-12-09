@@ -369,8 +369,26 @@ def test_overrides_of_dicts():
             ["defaults", "config", "response_schema", "json_schema"],
             JSONSchema(type="string"),
         ),
+        (
+            "defaults.config.reasoning_history=false",
+            ["defaults", "config", "reasoning_history"],
+            "none",
+        ),
+        (
+            "defaults.config.reasoning_history=true",
+            ["defaults", "config", "reasoning_history"],
+            "all",
+        ),
     ],
-    ids=["options", "defaults.config", "tasks", "json_schema", "json_schema.type"],
+    ids=[
+        "options",
+        "defaults.config",
+        "tasks",
+        "json_schema",
+        "json_schema.type",
+        "reasoning_history=false",
+        "reasoning_history=true",
+    ],
 )
 def test_overrides_replacing_set_model_fields_are_validated(
     override: str, path: list[str], expected: Any
@@ -384,19 +402,13 @@ def test_overrides_replacing_set_model_fields_are_validated(
 @pytest.mark.parametrize(
     ("override", "unknown_key"),
     [
-        (
-            'defaults.config.response_schema.json_schema={"type": "string", "tpye": "x"}',
-            "tpye",
-        ),
-        (
-            'defaults.config.response_schema={"name": "r", "json_schema": {"type": "string"}, "strcit": true}',
-            "strcit",
-        ),
-        ('defaults.config={"batch": {"size": 10, "sise": 3}}', "sise"),
+        ('options={"limt": 3}', "limt"),
+        ('tasks=[{"name": "local_eval/noop2", "nmae": "x"}]', "nmae"),
+        ('defaults.task={"nmae": "x"}', "nmae"),
     ],
-    ids=["json_schema", "response_schema", "defaults.config"],
+    ids=["options", "tasks", "defaults.task"],
 )
-def test_overrides_replacing_set_model_fields_reject_unknown_keys(
+def test_overrides_replacing_set_flow_fields_reject_unknown_keys(
     override: str, unknown_key: str
 ) -> None:
     with pytest.raises(ValidationError, match=unknown_key):
@@ -421,8 +433,13 @@ def test_overrides_replacing_set_model_fields_reject_unknown_keys(
             {"x-local": False},
             {"x-inspect_docker_sandbox": {"project_prefix": "dev"}},
         ),
+        (
+            'defaults.task.sandbox.config.services={"default": {"image": "ubuntu", "x-local": false}}',
+            {"x-local": False},
+            {"x-inspect_docker_sandbox": {"project_prefix": "dev"}},
+        ),
     ],
-    ids=["extension.key", "extension", "service_extension"],
+    ids=["extension.key", "extension", "service_extension", "services"],
 )
 def test_overrides_replacing_set_model_extras(
     override: str, service_extra: dict[str, Any], config_extra: dict[str, Any]
@@ -448,6 +465,29 @@ def test_overrides_replacing_set_model_extras(
     assert sandbox.config.services["default"].model_extra == service_extra
 
 
+def test_overrides_replacing_set_aliased_field() -> None:
+    # ComposeService.x_default has the alias "x-default"
+    compose = ComposeConfig.model_validate(
+        {"services": {"default": {"image": "python", "x-default": True}}}
+    )
+    spec = FlowSpec(
+        defaults=FlowDefaults(
+            task=FlowTask(sandbox=SandboxEnvironmentSpec("docker", compose))
+        ),
+        tasks=["local_eval/noop"],
+    )
+    spec = _apply_overrides(
+        spec, ["defaults.task.sandbox.config.services.default.x_default=false"]
+    )
+    assert spec.defaults and spec.defaults.task
+    sandbox = spec.defaults.task.sandbox
+    assert isinstance(sandbox, SandboxEnvironmentSpec)
+    assert isinstance(sandbox.config, ComposeConfig)
+    service = sandbox.config.services["default"]
+    assert service.x_default is False
+    assert service.model_extra == {}
+
+
 def _spec_with_set_fields() -> FlowSpec:
     return FlowSpec(
         options=FlowOptions(limit=5),
@@ -457,7 +497,8 @@ def _spec_with_set_fields() -> FlowSpec:
                 response_schema=ResponseSchema(
                     name="r", json_schema=JSONSchema(type="object")
                 ),
-            )
+            ),
+            task=FlowTask(epochs=2),
         ),
         tasks=["local_eval/noop"],
     )
