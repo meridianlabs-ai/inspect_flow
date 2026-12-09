@@ -54,15 +54,28 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     Field,
+    FieldSerializationInfo,
     PlainSerializer,
     SerializerFunctionWrapHandler,
     SkipValidation,
     field_serializer,
+    field_validator,
     model_validator,
 )
 from typing_extensions import Self, override
 
-from inspect_flow._util.pydantic_util import generate_config_for_log, model_dump
+from inspect_flow._util.pydantic_util import (
+    UNSUPPORTED_MODEL_FACTORY,
+    api_key_for_dump,
+    base_url_for_dump,
+    config_for_dump,
+    model_args_serialized,
+    model_dump,
+    model_factory_for_dump,
+    plain_mappings,
+    redacted,
+    redacting,
+)
 
 CreateArgs: TypeAlias = Mapping[str, Any]
 LogFilter: TypeAlias = Callable[[EvalLog], bool]
@@ -224,7 +237,7 @@ it, so the field never holds a string.
 class FlowBase(BaseModel, extra="forbid"):
     @override
     def __str__(self) -> str:
-        return str(model_dump(self))
+        return str(model_dump(self, redact=True))
 
     # An explicit not_given means unset. Keeping it out of model_fields_set
     # keeps it out of dumps, which keep other explicitly set values (even
@@ -307,6 +320,69 @@ class FlowModel(FlowBase):
         default=not_given,
         description="Optional. Metadata stored in the flow config. Not passed to the model.",
     )
+
+    @field_serializer("config", mode="wrap")
+    def _serialize_config(
+        self,
+        config: GenerateConfig | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        return handler(config_for_dump(config, info))
+
+    @field_serializer("base_url", mode="wrap")
+    def _serialize_base_url(
+        self,
+        base_url: str | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        return handler(redacted(info, base_url, base_url_for_dump))
+
+    @field_serializer("api_key", mode="wrap")
+    def _serialize_api_key(
+        self,
+        api_key: str | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        return redacted(info, handler(api_key), api_key_for_dump)
+
+    @field_serializer("model_args", mode="wrap")
+    def _serialize_model_args(
+        self,
+        model_args: CreateArgs | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        return model_args_serialized(model_args, handler, info)
+
+    @field_validator("factory")
+    @classmethod
+    def _validate_factory(cls, factory: Any) -> Any:
+        # any other factory may hold credentials in state that Flow cannot find
+        target = factory.factory if isinstance(factory, FlowFactory) else factory
+        if not isinstance(target, str | NotGiven | None) and not inspect.isfunction(
+            target
+        ):
+            raise ValueError(UNSUPPORTED_MODEL_FACTORY)
+        return factory
+
+    @field_serializer("factory", mode="wrap")
+    def _serialize_factory(
+        self,
+        factory: Any,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        flow_factory = isinstance(factory, FlowFactory)
+        if flow_factory and redacting(info):
+            factory = factory.model_copy(update={"args": plain_mappings(factory.args)})
+        return redacted(
+            info,
+            handler(factory),
+            lambda data: model_factory_for_dump(data, flow_factory),
+        )
 
 
 class FlowScorer(FlowBase):
@@ -431,6 +507,15 @@ class FlowExtraArgs(FlowBase):
         description="Extra args to pass to scorer constructor.",
     )
 
+    @field_serializer("model", mode="wrap")
+    def _serialize_model(
+        self,
+        model: CreateArgs | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        return model_args_serialized(model, handler, info)
+
 
 P = ParamSpec("P")
 R = TypeVar("R", bound=Task | Agent | Solver | Scorer | Model)
@@ -492,9 +577,10 @@ class FlowFactory(BaseModel, Generic[R], arbitrary_types_allowed=True):
         if not pos_args and set(kw_args.keys()) <= {"args"}:
             # Pydantic calls __init__ with field data during validation. Set fields
             # directly to break the cycle — calling super().__init__() would recurse.
-            object.__setattr__(
-                self, "__dict__", {"factory": factory, "args": kw_args.get("args", {})}
-            )
+            args = kw_args.get("args", {})
+            if not isinstance(args, Mapping):
+                raise ValueError("FlowFactory args must be a mapping of argument names")
+            object.__setattr__(self, "__dict__", {"factory": factory, "args": args})
             object.__setattr__(self, "__pydantic_fields_set__", {"factory", "args"})
             object.__setattr__(self, "__pydantic_extra__", None)
         elif isinstance(factory, str):
@@ -692,14 +778,17 @@ class FlowTask(FlowBase, arbitrary_types_allowed=True):
 
     @field_serializer("config", mode="wrap")
     def _serialize_config(
-        self, config: GenerateConfig | NotGiven, handler: SerializerFunctionWrapHandler
+        self,
+        config: GenerateConfig | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
     ) -> Any:
         # the task defaults merge a live model's config, request headers
         # included, into this one; keep its credentials out of dumps, as Inspect
         # does for the model itself
-        if isinstance(self.model, Model) and isinstance(config, GenerateConfig):
-            config = generate_config_for_log(config)
-        return handler(config)
+        return handler(
+            config_for_dump(config, info, live_model=isinstance(self.model, Model))
+        )
 
     @property
     def model_name(self) -> str | None | NotGiven:
@@ -1032,6 +1121,15 @@ class FlowDefaults(FlowBase):
         default=not_given,
         description="Task defaults for task name prefixes. E.g. `{'inspect_evals/': FTask(...)}`",
     )
+
+    @field_serializer("config", mode="wrap")
+    def _serialize_config(
+        self,
+        config: GenerateConfig | None | NotGiven,
+        handler: SerializerFunctionWrapHandler,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        return handler(config_for_dump(config, info))
 
 
 class FlowDependencies(FlowBase):

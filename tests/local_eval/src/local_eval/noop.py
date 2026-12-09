@@ -96,3 +96,29 @@ def debug_logging_task() -> Task:
         dataset=[Sample(id=1, input="test")],
         solver=[_log_at_debug()],
     )
+
+
+@solver
+def _record_model_credentials():
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        model = get_model()
+        state.store.set(
+            "received",
+            [
+                model.api.api_key,
+                model.api.base_url,
+                model.model_args.get("auth_token"),
+                (model.config.extra_headers or {}).get("Authorization"),
+            ],
+        )
+        return state
+
+    return solve
+
+
+@task
+def model_credentials_task() -> Task:
+    return Task(
+        dataset=[Sample(id=1, input="test")],
+        solver=[_record_model_credentials()],
+    )

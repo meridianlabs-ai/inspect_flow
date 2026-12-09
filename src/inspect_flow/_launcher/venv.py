@@ -14,7 +14,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
 from inspect_flow._config.portable import SpecNotPortableError, validate_portable_spec
-from inspect_flow._config.write import write_config_file
+from inspect_flow._config.write import config_to_yaml, write_config_file
 from inspect_flow._display.display import display, get_display_type
 from inspect_flow._display.run_action import RunAction
 from inspect_flow._launcher.auto_dependencies import collect_auto_dependencies
@@ -128,6 +128,7 @@ def _venv_spawn(
 
             python_path = _venv_python(temp_dir)
             file = write_config_file(spec)
+            spec_yaml = config_to_yaml(spec, redact=False).encode()
 
             action.update(
                 info="Created venv and started flow process", status="success"
@@ -144,6 +145,10 @@ def _venv_spawn(
         env[CHILD_READY_FD_ENV] = str(child_ready_w)
         env[PARENT_ACK_FD_ENV] = str(parent_ack_r)
 
+        # The child reads the spec from a pipe: flow.yaml has its model
+        # credentials redacted, and they must not be written to disk
+        spec_r, spec_w = os.pipe()
+
         # Per-run path (in temp_dir) the child writes its result flag to: the
         # success flag for `run`, the completeness flag for `check`. Either way an
         # incomplete result is data in this file, not a non-zero exit.
@@ -151,12 +156,22 @@ def _venv_spawn(
         env[RUN_RESULT_FILE_ENV] = str(result_path)
 
         process = subprocess.Popen(
-            [python_path, str(run_path), subcommand, "--file", file, *args],
+            [
+                python_path,
+                str(run_path),
+                subcommand,
+                "--file",
+                file,
+                "--spec-fd",
+                str(spec_r),
+                *args,
+            ],
             env=env,
-            pass_fds=(child_ready_w, parent_ack_r),
+            pass_fds=(child_ready_w, parent_ack_r, spec_r),
         )
 
         # Close the ends we don't use in parent
+        os.close(spec_r)
         os.close(child_ready_w)
         os.close(parent_ack_r)
 
@@ -168,6 +183,14 @@ def _venv_spawn(
         # Signal child to continue
         os.write(parent_ack_w, b"g")
         os.close(parent_ack_w)
+
+        # The child reads the spec once acknowledged
+        try:
+            with open(spec_w, "wb") as spec_file:
+                spec_file.write(spec_yaml)
+        except BrokenPipeError:
+            # the child exited before reading it; its exit status is reported below
+            pass
 
         # Wait for process to complete (must stay inside TemporaryDirectory context
         # so the venv remains on disk while the subprocess is running)

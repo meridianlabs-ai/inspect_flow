@@ -1,27 +1,21 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
+from inspect_ai._util.redact import (
+    is_redacted_url,
+    redact_credentials,
+    redacted_names,
+)
 from inspect_ai._util.registry import (
     is_registry_object,
     registry_info,
     registry_value,
 )
 from inspect_ai.model import GenerateConfig
-from pydantic import BaseModel
-
-try:
-    from inspect_ai._util.redact import is_redacted_url, redacted_names
-    from inspect_ai.model._generate_config import generate_config_for_log
-except ImportError:  # inspect-ai < 0.3.295 records models unredacted
-
-    def is_redacted_url(url: str | None) -> bool:
-        return False
-
-    def redacted_names(value: Any, _name: str = "") -> list[str]:
-        return []
-
-    def generate_config_for_log(config: GenerateConfig) -> GenerateConfig:
-        return config
+from inspect_ai.model._generate_config import generate_config_for_log
+from inspect_ai.model._model_config import base_url_for_log, model_args_for_log
+from inspect_ai.tool._tool_info import REDACTED
+from pydantic import BaseModel, SerializationInfo
 
 
 def callable_name(value: Callable[..., Any]) -> str:
@@ -67,7 +61,7 @@ def survives_round_trip(obj: Any) -> bool:
 
 
 REDACTED_CREDENTIALS_MESSAGE = (
-    "Inspect redacted a model credential here, so the model cannot be rebuilt "
+    "A model credential is redacted here, so the model cannot be rebuilt "
     "in another process. Supply the credentials through environment variables "
     "instead."
 )
@@ -111,6 +105,85 @@ MODEL_DUMP_ARGS = {
 }
 
 
-def model_dump(obj: BaseModel, **kwargs: Any) -> dict[str, Any]:
-    """Dump a Pydantic model to a dictionary using standard settings."""
+_REDACT_CONTEXT = "redact_credentials"
+
+
+def redacting(info: SerializationInfo) -> bool:
+    context = info.context
+    return isinstance(context, dict) and context.get(_REDACT_CONTEXT) is True
+
+
+def redacted(info: SerializationInfo, value: Any, redact: Callable[[Any], Any]) -> Any:
+    return redact(value) if redacting(info) else value
+
+
+def config_for_dump(
+    config: Any, info: SerializationInfo, live_model: bool = False
+) -> Any:
+    if isinstance(config, GenerateConfig) and (live_model or redacting(info)):
+        return generate_config_for_log(config)
+    return config
+
+
+def api_key_for_dump(api_key: Any) -> Any:
+    if not isinstance(api_key, str):
+        return api_key
+    return redact_credentials({"api_key": api_key})["api_key"]
+
+
+def base_url_for_dump(base_url: Any) -> Any:
+    return base_url_for_log(base_url) if isinstance(base_url, str) else base_url
+
+
+def model_args_for_dump(model_args: Any) -> Any:
+    if not isinstance(model_args, dict):
+        return model_args
+    redacted = model_args_for_log(model_args, as_plain=lambda args: args)
+    # inspect leaves out some credentials (api_key, aws_*); mark them, so a
+    # model rebuilt from the dump is not quietly given other credentials
+    redacted = {k: redacted.get(k, REDACTED) for k in model_args}
+    # a callable factory such as get_model takes the base URL as an arg
+    if "base_url" in redacted:
+        redacted["base_url"] = base_url_for_dump(redacted["base_url"])
+    return redacted
+
+
+UNSUPPORTED_MODEL_FACTORY = (
+    "Flow cannot redact credentials held by a model factory that is not a "
+    "function. Use a function or a registry name instead."
+)
+
+
+def model_factory_for_dump(data: Any, flow_factory: bool) -> Any:
+    # a FlowFactory dumps its args, which are the model args
+    if flow_factory and isinstance(data, dict) and "args" in data:
+        return data | {"args": model_args_for_dump(data["args"])}
+    return data
+
+
+def plain_mappings(value: Any) -> Any:
+    # the dump writes a mapping that is not a dict as its repr, which
+    # redaction cannot look into
+    if isinstance(value, Mapping):
+        return {k: plain_mappings(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [plain_mappings(v) for v in value]
+    return value
+
+
+def model_args_serialized(
+    model_args: Any, handler: Callable[[Any], Any], info: SerializationInfo
+) -> Any:
+    if not redacting(info):
+        return handler(model_args)
+    return model_args_for_dump(handler(plain_mappings(model_args)))
+
+
+def model_dump(obj: BaseModel, redact: bool = False, **kwargs: Any) -> dict[str, Any]:
+    """Dump a Pydantic model to a dictionary using standard settings.
+
+    With `redact`, model credentials are redacted as Inspect redacts them in logs.
+    """
+    if redact:
+        kwargs["context"] = {_REDACT_CONTEXT: True}
     return obj.model_dump(**(MODEL_DUMP_ARGS | kwargs))

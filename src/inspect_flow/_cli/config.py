@@ -30,6 +30,6 @@ def config_command(
     with output_context(output_json):
         fconfig = int_load_spec(config_file, options=config_options)
     if output_json:
-        emit_json(model_dump(fconfig))
+        emit_json(model_dump(fconfig, redact=True))
     else:
         print_config_yaml(fconfig, resolved=False)

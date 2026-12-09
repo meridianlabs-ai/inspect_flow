@@ -1,8 +1,10 @@
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
+from inspect_ai.model import GenerateConfig, get_model
 from inspect_flow._cli.check import check_command
 from inspect_flow._cli.config import config_command
 from inspect_flow._cli.main import flow
@@ -12,9 +14,17 @@ from inspect_flow._cli.store import store_command
 from inspect_flow._config.load import ConfigOptions, _apply_overrides
 from inspect_flow._launcher.launch import CheckLaunchResult
 from inspect_flow._runner.run import LaunchResult
-from inspect_flow._types.flow_types import FlowSpec
+from inspect_flow._types.flow_types import (
+    FlowDefaults,
+    FlowEpochs,
+    FlowFactory,
+    FlowModel,
+    FlowSpec,
+    FlowTask,
+)
 from inspect_flow._util.subprocess_util import SpawnResult
 from inspect_flow._version import __version__
+from pydantic import ValidationError
 
 CONFIG_FILE = "./tests/config/mock_flow.py"
 CONFIG_FILE_RESOLVED = Path(CONFIG_FILE).resolve().as_posix()
@@ -176,6 +186,62 @@ def test_no_log_dir_create_unique_overrides_spec() -> None:
     overrides = _options_to_overrides(log_dir_create_unique=False)
     result = _apply_overrides(spec, overrides)
     assert not result.log_dir_create_unique
+
+
+def test_override_inside_object_with_required_fields() -> None:
+    spec = FlowSpec(
+        defaults=FlowDefaults(
+            task=FlowTask(epochs=FlowEpochs(epochs=2, reducer="mean")),
+            model=FlowModel(factory=FlowFactory(get_model, model="mockllm/model")),
+        )
+    )
+    result = _apply_overrides(
+        spec,
+        [
+            "defaults.task.epochs.reducer=max",
+            'defaults.model.factory.args={"model": "mockllm/other"}',
+        ],
+    )
+    assert result.defaults
+    assert result.defaults.task == FlowTask(epochs=FlowEpochs(epochs=2, reducer="max"))
+    assert result.defaults.model == FlowModel(
+        factory=FlowFactory(get_model, model="mockllm/other")
+    )
+
+
+def test_override_of_set_field_must_validate() -> None:
+    spec = FlowSpec(defaults=FlowDefaults(config=GenerateConfig(temperature=0.5)))
+    with pytest.raises(ValidationError, match="temperature"):
+        _apply_overrides(spec, ['defaults.config={"temperature": "hot"}'])
+
+
+@pytest.mark.parametrize(("start", "valid"), [(260, True), (350, False)])
+def test_override_validates_against_set_siblings(
+    tmp_path: Path, start: int, valid: bool
+) -> None:
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        "defaults:\n  config:\n    adaptive_connections:\n"
+        "      min: 200\n      start: 250\n      max: 300\n"
+        "tasks:\n  - mod/task\n"
+    )
+    result = CliRunner().invoke(
+        config_command,
+        [
+            str(spec_file),
+            "--set",
+            f"defaults.config.adaptive_connections.start={start}",
+            "--json",
+        ],
+    )
+    if valid:
+        assert result.exit_code == 0, result.output
+        [task] = json.loads(result.output)["tasks"]
+        concurrency = task["config"]["adaptive_connections"]
+        assert concurrency == {"min": 200, "start": start, "max": 300}
+    else:
+        assert isinstance(result.exception, ValidationError)
+        assert "must be within [min=200, max=300]" in str(result.exception)
 
 
 def test_check_command_disables_log_dir_create_unique() -> None:

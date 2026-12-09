@@ -1,13 +1,12 @@
 import functools
 import json
 import os
-import subprocess
-import sys
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 import yaml
@@ -18,6 +17,8 @@ from inspect_ai.tool import Tool, think, tool
 from inspect_ai.util import CheckpointConfig, Manual
 from inspect_flow import (
     FlowAgent,
+    FlowExtraArgs,
+    FlowFactory,
     FlowModel,
     FlowOptions,
     FlowSpec,
@@ -247,7 +248,7 @@ def _yaml_transport(spec: FlowSpec) -> FlowSpec:
     # what a venv run does: check the spec, write flow.yaml, then validate it
     # in the child
     validate_portable_spec(spec)
-    return FlowSpec.model_validate(yaml.safe_load(config_to_yaml(spec)))
+    return FlowSpec.model_validate(yaml.safe_load(config_to_yaml(spec, redact=False)))
 
 
 def _credentialed_model() -> Model:
@@ -305,6 +306,166 @@ def test_transport_rejects_credentialed_model_encoded_by_merge(
         ValueError, match=r"tasks\[0\]\.solver\.args\.model\..*environment variables"
     ):
         transport(FlowSpec(tasks=[task]))
+
+
+_FLOW_MODEL_CREDENTIALS = {
+    "api_key": FlowModel(name="mockllm/model", api_key="secret"),
+    "base_url": FlowModel(name="mockllm/model", base_url="https://u:secret@host/v1"),
+    "model_args": FlowModel(name="mockllm/model", model_args={"auth_token": "secret"}),
+    "config": FlowModel(
+        name="mockllm/model",
+        config=GenerateConfig(extra_headers={"Authorization": "Bearer secret"}),
+    ),
+    "factory": FlowModel(factory=FlowFactory("mockllm/model", auth_token="secret")),
+}
+
+
+@pytest.mark.parametrize("field", _FLOW_MODEL_CREDENTIALS)
+def test_dump_rejects_flow_model_credentials(field: str) -> None:
+    spec = FlowSpec(
+        tasks=[FlowTask(name="mod/task", model=_FLOW_MODEL_CREDENTIALS[field])]
+    )
+    with pytest.raises(
+        ValueError, match=rf"tasks\[0\]\.model\.{field}\b.*environment variables"
+    ):
+        dump_spec(spec)
+
+
+@pytest.mark.parametrize(
+    ("task", "path"),
+    [
+        (
+            FlowTask(name="mod/task", extra_args=FlowExtraArgs(model={"token": "x"})),
+            r"tasks\[0\]\.extra_args\.model\.token",
+        ),
+        (
+            FlowTask(name="mod/task", args={"m": FlowModel(name="a/b", api_key="x")}),
+            r"tasks\[0\]\.args\.m\.api_key",
+        ),
+    ],
+    ids=["extra_args", "untyped_args"],
+)
+def test_dump_rejects_model_credentials_outside_task_model(
+    task: FlowTask, path: str
+) -> None:
+    with pytest.raises(ValueError, match=rf"{path}:.*environment variables"):
+        dump_spec(FlowSpec(tasks=[task]))
+
+
+@dataclass
+class _ModelFactory:
+    api_key: str
+
+    def __call__(self) -> Model:  # pragma: no cover
+        return get_model("mockllm/model", api_key=self.api_key)
+
+
+class _TupleModelFactory(NamedTuple):
+    api_key: str
+
+    def __call__(self) -> Model:  # pragma: no cover
+        return get_model("mockllm/model", api_key=self.api_key)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        _ModelFactory("secret"),
+        FlowFactory(_ModelFactory("secret")),
+        _TupleModelFactory("secret"),
+        FlowFactory(_TupleModelFactory("secret")),
+        # cannot be serialized at all
+        functools.partial(get_model, "mockllm/model", api_key="secret"),
+        FlowFactory(functools.partial(get_model, "mockllm/model", api_key="secret")),
+    ],
+    ids=[
+        "direct",
+        "flow_factory",
+        "tuple_direct",
+        "tuple_flow_factory",
+        "partial_direct",
+        "partial_flow_factory",
+    ],
+)
+def test_model_refuses_callable_object_factory(
+    factory: FlowFactory[Model] | Callable[..., Model],
+) -> None:
+    with pytest.raises(ValidationError, match="not a function"):
+        FlowModel(factory=factory)
+
+
+def test_flow_factory_refuses_non_mapping_args() -> None:
+    # a list of args would be written as is, without its credentials redacted
+    with pytest.raises(ValueError, match="args must be a mapping"):
+        FlowFactory("mockllm/model", args=[{"api_key": "secret"}])
+
+
+_AWS_KEYS = {"aws_access_key_id": "secret-id", "aws_secret_access_key": "secret"}
+
+
+@pytest.mark.parametrize(
+    ("task", "path"),
+    [
+        (
+            FlowTask(
+                name="mod/task",
+                model=FlowModel(
+                    name="mockllm/model", model_args={"api_key": "secret", "r": "x"}
+                ),
+            ),
+            "tasks[0].model.model_args.api_key",
+        ),
+        (
+            FlowTask(
+                name="mod/task",
+                model=FlowModel(name="bedrock/model", model_args=_AWS_KEYS),
+            ),
+            "tasks[0].model.model_args.aws_access_key_id",
+        ),
+        (
+            FlowTask(
+                name="mod/task",
+                model=FlowModel(factory=FlowFactory("mockllm/model", api_key="secret")),
+            ),
+            "tasks[0].model.factory.args.api_key",
+        ),
+        (
+            FlowTask(
+                name="mod/task", extra_args=FlowExtraArgs(model={"api_key": "secret"})
+            ),
+            "tasks[0].extra_args.model.api_key",
+        ),
+    ],
+)
+def test_dump_rejects_model_args_inspect_leaves_out(task: FlowTask, path: str) -> None:
+    spec = FlowSpec(tasks=[task])
+    with pytest.raises(ValueError, match=re.escape(f"{path}: A model credential")):
+        dump_spec(spec)
+    # other writes mark them redacted
+    written = config_to_yaml(spec)
+    assert ": secret" not in written  # aws_secret_access_key is a name
+    assert f"{path.rsplit('.', 1)[1]}: <redacted>" in written
+
+
+def test_dump_rejects_model_args_inspect_leaves_out_after_revalidation() -> None:
+    # an update skips validation, so the model is a dict until dump_spec
+    # revalidates it
+    task = FlowTask(name="mod/task").model_copy(
+        update={"model": {"name": "bedrock/model", "model_args": _AWS_KEYS}}
+    )
+    with pytest.raises(ValueError, match="model_args.aws_access_key_id: A model"):
+        dump_spec(FlowSpec(tasks=[task]))
+
+
+def test_venv_transport_keeps_flow_model_credentials() -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(name="mod/task", model=model)
+            for model in _FLOW_MODEL_CREDENTIALS.values()
+        ]
+    )
+    assert _yaml_transport(spec) == spec
+    assert "secret" not in config_to_yaml(spec)
 
 
 def test_load_rejects_credentialed_model_in_mapping() -> None:
@@ -385,27 +546,6 @@ def test_dump_nested_registered_objects_quickly() -> None:
     _json_transport(spec)
     _yaml_transport(spec)
     assert time.monotonic() - start < 5
-
-
-def test_dump_without_inspect_redaction() -> None:
-    # inspect-ai before 0.3.295 has no redaction module: flow must still import
-    # and dump a spec. Hide the module from flow's import only, since this
-    # inspect-ai and inspect-scout need it.
-    script = """
-import sys
-import inspect_scout
-import inspect_ai._util.redact as redact
-sys.modules["inspect_ai._util.redact"] = None
-from inspect_flow.api import dump_spec
-sys.modules["inspect_ai._util.redact"] = redact
-from inspect_ai.model import get_model
-from inspect_flow import FlowAgent, FlowSpec, FlowTask
-from tests.test_serialize import model_tool
-tool = model_tool(get_model("mockllm/model", auth_token="secret"))
-agent = FlowAgent(name="react", args={"tools": [tool]})
-dump_spec(FlowSpec(tasks=[FlowTask(name="mod/task", solver=agent)]))
-"""
-    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_dump_rejects_live_model():

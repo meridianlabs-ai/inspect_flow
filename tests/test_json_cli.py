@@ -1,4 +1,5 @@
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from inspect_flow._cli.run import run_command
 from inspect_flow._cli.store import store_command
 from inspect_flow._util.constants import EXIT_INCOMPLETE
 from inspect_flow._util.subprocess_util import RUN_RESULT_FILE_ENV
+from pydantic import ValidationError
 
 from tests.conftest import MockVenvSubprocess
 
@@ -37,6 +39,87 @@ def test_config_json(tmp_path: Path) -> None:
     spec_file = _write_spec(tmp_path, str(tmp_path / "logs"))
     data = _invoke_json(config_command, [spec_file, "--json"])
     assert data["tasks"][0]["name"].endswith("noop.py@noop")
+
+
+def test_config_json_redacts_model_credentials(tmp_path: Path) -> None:
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        f"log_dir: {tmp_path / 'logs'}\n"
+        f"tasks:\n  - name: {_TASK_ABS}\n"
+        "    model:\n      name: mockllm/mock-llm\n      api_key: secret\n"
+    )
+    data = _invoke_json(config_command, [str(spec_file), "--json"])
+    assert data["tasks"][0]["model"]["api_key"] == "<redacted>"
+
+
+def test_override_of_set_field_redacts_credentials(
+    tmp_path: Path, mock_venv_subprocess: MockVenvSubprocess
+) -> None:
+    # replacing a field that already has a value must keep its declared type,
+    # whose serializer redacts it
+    log_dir = tmp_path / "logs"
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        f"log_dir: {log_dir}\n"
+        "defaults:\n"
+        "  config:\n    temperature: 0.5\n"
+        "  task:\n"
+        "    model_roles:\n      judge: mockllm/other\n"
+        "    extra_args:\n      model:\n        region: x\n"
+        f"tasks:\n  - name: {_TASK_ABS}\n    model: mockllm/mock-llm\n"
+    )
+    overrides = {
+        "defaults.config": {"extra_headers": {"Authorization": "secret-header"}},
+        "defaults.task.model_roles": {
+            "judge": {"name": "mockllm/model", "api_key": "secret-role"}
+        },
+        "defaults.task.extra_args": {"model": {"auth_token": "secret-extra"}},
+    }
+    args = [str(spec_file)]
+    for field, value in overrides.items():
+        args += ["--set", f"{field}={json.dumps(value)}"]
+    _mock_venv_json_result(mock_venv_subprocess, {"tasks": []})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        yaml_out = CliRunner().invoke(config_command, args, catch_exceptions=False)
+        json_out = CliRunner().invoke(config_command, [*args, "--json"])
+        # the venv parent writes flow.yaml before it starts the child
+        _invoke_json(run_command, [*args, "--venv", "--dry-run", "--json"])
+    written = [yaml_out.output, json_out.output, (log_dir / "flow.yaml").read_text()]
+    for text in written:
+        assert text.count("<redacted>") == 3
+        assert "secret" not in text
+
+
+def test_override_with_invalid_factory_args_fails(
+    tmp_path: Path, mock_venv_subprocess: MockVenvSubprocess
+) -> None:
+    log_dir = tmp_path / "logs"
+    spec_file = tmp_path / "flow.yaml"
+    spec_file.write_text(
+        f"log_dir: {log_dir}\n"
+        "defaults:\n  model:\n    factory:\n      factory: mockllm/model\n"
+        "      args:\n        a: 1\n"
+        f"tasks:\n  - name: {_TASK_ABS}\n    model: mockllm/mock-llm\n"
+    )
+    args = [
+        str(spec_file),
+        "--set",
+        'defaults.model.factory.args=[{"api_key": "secret"}]',
+    ]
+    _mock_venv_json_result(mock_venv_subprocess, {"tasks": []})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        outputs = [
+            CliRunner().invoke(config_command, args),
+            CliRunner().invoke(config_command, [*args, "--json"]),
+            CliRunner().invoke(run_command, [*args, "--venv", "--dry-run", "--json"]),
+        ]
+    # the error shows the value given on the command line; nothing is written
+    for result in outputs:
+        assert isinstance(result.exception, ValidationError)
+        assert "args must be a mapping" in str(result.exception)
+    assert not (log_dir / "flow.yaml").exists()
 
 
 def test_json_command_restores_display_state(tmp_path: Path) -> None:

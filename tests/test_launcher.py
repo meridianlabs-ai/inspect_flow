@@ -2,13 +2,14 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 import pytest
 from botocore.client import BaseClient
 from click.testing import CliRunner
 from inspect_ai import Task
 from inspect_ai._util.error import PrerequisiteError
+from inspect_ai.model import GenerateConfig
 from inspect_flow import FlowSpec
 from inspect_flow._api.api import init, load_spec, run
 from inspect_flow._config.load import ConfigOptions, int_load_spec
@@ -18,7 +19,7 @@ from inspect_flow._launcher.launch import launch
 from inspect_flow._launcher.venv import _create_venv
 from inspect_flow._runner.cli import runner
 from inspect_flow._runner.run import LaunchResult
-from inspect_flow._types.flow_types import FlowOptions, FlowTask
+from inspect_flow._types.flow_types import FlowModel, FlowOptions, FlowTask
 from inspect_flow._util.constants import DEFAULT_LOG_LEVEL
 from inspect_flow._util.subprocess_util import RUN_RESULT_FILE_ENV, read_run_result
 from inspect_flow.api import SpecNotPortableError
@@ -62,7 +63,7 @@ def test_launch_venv(mock_venv_subprocess: MockVenvSubprocess) -> None:
     # subprocess.Popen is called once to launch the Python process
     mock_venv_subprocess.popen.assert_called_once()
     args = mock_venv_subprocess.popen.call_args.args[0]
-    assert len(args) == 11
+    assert len(args) == 13
     assert str(args[0]).endswith("/.venv/bin/python")
     assert args[1] == str(
         (
@@ -72,12 +73,73 @@ def test_launch_venv(mock_venv_subprocess: MockVenvSubprocess) -> None:
     assert args[2] == "run"
     assert args[3] == "--file"
     assert "flow.yaml" in args[4]
-    assert args[5] == "--base-dir"
-    assert args[6] == Path.cwd().as_posix()
-    assert args[7] == "--log-level"
-    assert args[8] == DEFAULT_LOG_LEVEL
-    assert args[9] == "--display"
-    assert args[10] == DEFAULT_DISPLAY_TYPE
+    assert args[5] == "--spec-fd"
+    assert args[6].isdigit()
+    assert args[7] == "--base-dir"
+    assert args[8] == Path.cwd().as_posix()
+    assert args[9] == "--log-level"
+    assert args[10] == DEFAULT_LOG_LEVEL
+    assert args[11] == "--display"
+    assert args[12] == DEFAULT_DISPLAY_TYPE
+
+
+def test_launch_venv_reports_child_exit_before_spec_read(
+    mock_venv_subprocess: MockVenvSubprocess, tmp_path: Path
+) -> None:
+    # the mock child never reads the spec, so writing it fails with a broken pipe
+    mock_venv_subprocess.popen.return_value.returncode = 1
+    with pytest.raises(subprocess.CalledProcessError):
+        launch(
+            spec=FlowSpec(
+                execution_type="venv",
+                log_dir=str(tmp_path / "logs"),
+                tasks=[FlowTask(name="task_name")],
+            ),
+            base_dir=".",
+        )
+
+    mock_venv_subprocess.popen.return_value.wait.assert_called_once()
+
+
+def test_launch_venv_keeps_credentials_off_disk(
+    mock_venv_subprocess: MockVenvSubprocess, tmp_path: Path
+) -> None:
+    secrets = ["secret-key", "secret-pass", "secret-token", "secret-header"]
+    model = FlowModel(
+        name="mockllm/model",
+        api_key="secret-key",
+        base_url="https://u:secret-pass@example.com/v1",
+        model_args={"auth_token": "secret-token"},
+        config=GenerateConfig(extra_headers={"Authorization": "Bearer secret-header"}),
+    )
+    on_disk: list[str] = []
+    spec_fds: list[int] = []
+
+    def start_child(args: list[str], **kwargs: object) -> object:
+        on_disk.append(Path(args[args.index("--file") + 1]).read_text())
+        # keep the spec pipe's read end open, as the child does
+        spec_fds.append(os.dup(int(args[args.index("--spec-fd") + 1])))
+        return DEFAULT
+
+    mock_venv_subprocess.popen.side_effect = start_child
+    launch(
+        spec=FlowSpec(
+            execution_type="venv",
+            log_dir=str(tmp_path / "logs"),
+            tasks=[FlowTask(name="task_name", model=model)],
+        ),
+        base_dir=".",
+    )
+
+    # what the parent wrote before starting the child
+    [flow_yaml] = on_disk
+    assert "<redacted>" in flow_yaml
+    assert not any(secret in flow_yaml for secret in secrets)
+    # what the child reads instead
+    [spec_fd] = spec_fds
+    with open(spec_fd) as spec_file:
+        spec_text = spec_file.read()
+    assert all(secret in spec_text for secret in secrets)
 
 
 @pytest.mark.parametrize("child_success", [True, False])

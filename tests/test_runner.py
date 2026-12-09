@@ -1,4 +1,6 @@
+import os
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -506,6 +508,38 @@ class TestFlowRunCli:
     def teardown_method(self) -> None:
         set_display(None)
         set_display_type("rich")
+
+    @pytest.mark.parametrize("command", ["run", "check"])
+    def test_spec_fd_requires_file(self, command: str) -> None:
+        result = CliRunner().invoke(runner, [command, "--spec-fd", "0"])
+        assert result.exit_code == 2
+        assert "Missing option '--file'" in result.output
+
+    @pytest.mark.parametrize(
+        ("command", "target", "result"),
+        [
+            ("run", "run_eval_set", LaunchResult(success=True, logs=[])),
+            ("check", "check_eval_set", MagicMock(is_complete=True)),
+        ],
+    )
+    def test_reads_spec_from_fd_over_file(
+        self, command: str, target: str, result: object, tmp_path: Path
+    ) -> None:
+        # the venv parent passes the redacted flow.yaml for display and the
+        # full spec through a pipe
+        config_file = tmp_path / "flow.yaml"
+        config_file.write_text(yaml.dump({"tasks": ["redacted"], "log_dir": "logs"}))
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, yaml.dump({"tasks": ["piped"], "log_dir": "logs"}).encode())
+        os.close(write_fd)
+        args = [command, "--file", str(config_file), "--spec-fd", str(read_fd)]
+        with (
+            patch("inspect_flow._runner.cli.signal_ready_and_wait"),
+            patch(f"inspect_flow._runner.cli.{target}", return_value=result) as mock,
+        ):
+            invoked = CliRunner().invoke(runner, [*args, "--display", "none"])
+        assert invoked.exit_code == 0, invoked.output
+        assert mock.call_args.args[0].tasks == ["piped"]
 
     @patch("inspect_flow._runner.cli.signal_ready_and_wait")
     @patch("inspect_flow._runner.cli.run_eval_set")
