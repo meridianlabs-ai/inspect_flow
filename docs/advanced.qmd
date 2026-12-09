@@ -252,7 +252,7 @@ The `metadata` field in `FlowOptions` and `FlowTask` is passed directly to Inspe
 {{< include ../examples/metadata.py >}}
 ```
 
-The metadata from `FlowOptions` is applied globally to all tasks in the evaluation run, while task-level metadata is specific to each task. These metadata dictionaries are merged in Inspect AI, with task-level metadata keys overriding the global options.
+The metadata from `FlowOptions` is applied globally to all tasks in the evaluation run, while task-level metadata is specific to each task. These metadata dictionaries are merged in Inspect AI, with the `FlowOptions` keys overriding task-level keys of the same name.
 
 If the task code sets its own metadata (`Task(metadata=...)`), `FlowTask.metadata` is merged with it, with the `FlowTask` keys taking precedence. Set `metadata=None` on the `FlowTask` to clear the metadata of the loaded task.
 
