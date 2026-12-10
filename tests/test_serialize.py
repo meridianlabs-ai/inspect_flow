@@ -331,6 +331,14 @@ def test_dump_rejects_flow_model_credentials(field: str) -> None:
         dump_spec(spec)
 
 
+def test_dump_rejects_flow_model_base_url_query_credential() -> None:
+    model = FlowModel(name="mockllm/model", base_url="https://host/v1?api-key=secret")
+    with pytest.raises(
+        ValueError, match=r"tasks\[0\]\.model\.base_url\b.*environment variables"
+    ):
+        dump_spec(FlowSpec(tasks=[FlowTask(name="mod/task", model=model)]))
+
+
 @pytest.mark.parametrize(
     ("task", "path"),
     [

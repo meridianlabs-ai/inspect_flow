@@ -65,9 +65,10 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
             as plain data), a non-finite float, or a `NotGiven` sentinel in an
             untyped mapping (including a user value of that exact shape, which
             is indistinguishable on the wire), or a model credential, which
-            the dump redacts: a `FlowModel` `api_key`, user info in its
-            `base_url`, a credential in its `model_args` (or factory args
-            or a task's `extra_args.model`), such as `api_key` or `aws_*`,
+            the dump redacts: a `FlowModel` `api_key`, a credential in its
+            `base_url` (as Inspect redacts it in logs), a credential in its
+            `model_args` (or factory args or a task's `extra_args.model`),
+            such as `api_key` or `aws_*`,
             or in its request headers, or the credentials of a live model,
             passed directly or held by a registered object. Supply
             credentials through environment variables instead.
