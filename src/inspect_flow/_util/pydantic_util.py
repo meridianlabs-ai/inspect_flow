@@ -7,6 +7,7 @@ from inspect_ai._util.redact import (
     redacted_names,
 )
 from inspect_ai._util.registry import (
+    REGISTRY_PARAMS,
     is_registry_object,
     registry_info,
     registry_value,
@@ -64,7 +65,8 @@ REDACTED_CREDENTIALS_MESSAGE = (
     "A model credential or setting is redacted here, so the model cannot be "
     "rebuilt in another process. Supply it through environment variables "
     "instead (for an aws_* arg, the matching AWS_* variable or the AWS "
-    "credential chain)."
+    "credential chain; exported AWS keys take precedence over AWS_PROFILE, so "
+    "check which AWS identity the run uses)."
 )
 
 
@@ -100,13 +102,16 @@ def serialize_fallback(obj: Any) -> Any:
 
 def dump_value(obj: Any) -> Any:
     # inspect leaves a live model's aws_* args out rather than redacting them;
-    # mark them so the redaction check refuses the spec (None stays None)
+    # mark them so the redaction check refuses the spec (None stays None). A
+    # model built around its provider directly has them only on the provider,
+    # whose args are the ones the live model uses
     value = registry_value(obj)
     if not isinstance(obj, Model) or not isinstance(value, dict):
         return value
+    provider_args = getattr(obj.api, REGISTRY_PARAMS, None) or {}
     aws_args = {
         k: None if v is None else REDACTED
-        for k, v in obj.model_args.items()
+        for k, v in (obj.model_args | provider_args).items()
         if k.startswith("aws_")
     }
     if not aws_args or not isinstance(value.get("model_args"), dict):

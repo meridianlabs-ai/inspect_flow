@@ -372,6 +372,23 @@ def _agent_spec(model: Model) -> FlowSpec:
     )
 
 
+@_WRITERS
+def test_writers_reject_bedrock_model_built_from_its_provider(
+    write: Callable[[FlowSpec], object],
+) -> None:
+    # Model(api) leaves model_args empty: the keys are only on the provider,
+    # which uses them over any model_args the Model is given
+    api = get_model(
+        "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        aws_access_key_id="AKIAEXAMPLE",
+        aws_secret_access_key="s3cr3t-value",
+    ).api
+    for model_args in [None, {"aws_access_key_id": None}]:
+        model = Model(api, GenerateConfig(), model_args)
+        with pytest.raises(ValueError, match=r"model_args\.aws_access_key_id:"):
+            write(_agent_spec(model))
+
+
 @pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
 def test_transport_keeps_live_model_with_none_aws_args(
     transport: Callable[[FlowSpec], FlowSpec],
