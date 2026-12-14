@@ -58,10 +58,13 @@ def merge(base: _T, add: _T) -> _T:
 
     Live Inspect objects in untyped fields such as `args` are serialized as
     Inspect records them in its logs, so settings Inspect does not record are
-    lost. A credential Inspect redacts, or an `aws_*` arg that is not `None`,
-    is written as `<redacted>`, and a model rebuilt from such a value fails,
-    when it is created or at its first generate. Supply these settings
-    through environment variables instead.
+    lost. A credential Inspect redacts, or an `aws_*` arg that is not `None`
+    of a live `Model` passed directly, is written as `<redacted>`, and a model
+    rebuilt from such a value fails, when it is created or at its first
+    generate. A live `Model` held by a registered object such as a tool loses
+    its `aws_*` args before Flow sees them, so a model rebuilt from it
+    silently uses the environment's. Supply these settings through
+    environment variables instead.
 
     Example:
         ```python
