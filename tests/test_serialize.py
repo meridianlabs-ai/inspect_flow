@@ -293,6 +293,105 @@ def test_transport_names_first_redacted_value(
         transport(spec)
 
 
+def _aws_model() -> Model:
+    return get_model(
+        "mockllm/model",
+        aws_access_key_id="AKIAEXAMPLE",
+        aws_secret_access_key="s3cr3t-value",
+        region="us-east-1",
+    )
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_live_model_with_aws_args(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    # inspect leaves aws_* args out of a recorded model; rebuilt without them,
+    # the model would run under the AWS credentials of the environment
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"model": _aws_model()}),
+            )
+        ]
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"tasks\[0\]\.solver\.args\.model\.model_args\.aws_access_key_id:",
+    ):
+        transport(spec)
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_live_model_with_aws_args_encoded_by_merge(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    task = merge(
+        FlowTask(name="mod/task"),
+        FlowTask(solver=FlowAgent(name="react", args={"model": _aws_model()})),
+    )
+    with pytest.raises(ValueError, match=r"model_args\.aws_access_key_id:"):
+        transport(FlowSpec(tasks=[task]))
+
+
+def test_config_marks_live_model_aws_args() -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"model": _aws_model()}),
+            )
+        ]
+    )
+    text = config_to_yaml(spec)
+    assert "AKIAEXAMPLE" not in text and "s3cr3t-value" not in text
+    args = yaml.safe_load(text)["tasks"][0]["solver"]["args"]["model"]["model_args"]
+    assert args == {
+        "region": "us-east-1",
+        "aws_access_key_id": "<redacted>",
+        "aws_secret_access_key": "<redacted>",
+    }
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_keeps_live_model_with_api_key_arg(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    # unchanged: a dropped api_key is not refused for a live model, since the
+    # rebuilt model uses the provider's key from the environment
+    model = get_model("mockllm/model", api_key="secret", region="us-east-1")
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(name="mod/task", solver=FlowAgent(name="react", args={"m": model}))
+        ]
+    )
+    transport(spec)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="inspect records a registered object's params when it is created, "
+    "so flow never sees the live model or its aws_* args",
+)
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_registered_object_with_aws_model(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(
+                    name="react", args={"tools": [model_tool(_aws_model())]}
+                ),
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match=r"aws_access_key_id"):
+        transport(spec)
+
+
 @pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
 def test_transport_rejects_credentialed_model_encoded_by_merge(
     transport: Callable[[FlowSpec], FlowSpec],

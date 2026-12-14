@@ -11,7 +11,7 @@ from inspect_ai._util.registry import (
     registry_info,
     registry_value,
 )
-from inspect_ai.model import GenerateConfig
+from inspect_ai.model import GenerateConfig, Model
 from inspect_ai.model._generate_config import generate_config_for_log
 from inspect_ai.model._model_config import base_url_for_log, model_args_for_log
 from inspect_ai.tool._tool_info import REDACTED
@@ -89,12 +89,31 @@ def serialize_fallback(obj: Any) -> Any:
 
     Uses JSON format for dicts to avoid quote escaping issues in YAML output.
     """
-    value = registry_value(obj)
+    value = dump_value(obj)
     if isinstance(value, dict):
         return value
     if callable(value):
         return callable_name(value)
     return repr(value)
+
+
+def dump_value(obj: Any) -> Any:
+    """`registry_value`, with the aws_* args of a live `Model` marked.
+
+    Inspect leaves aws_* args out of a recorded model rather than redacting
+    them, so a model rebuilt from the record would silently take AWS
+    credentials from its environment. Marking them lets the redaction check
+    refuse the spec, as it does for a `FlowModel`.
+    """
+    value = registry_value(obj)
+    if not isinstance(obj, Model) or not isinstance(value, dict):
+        return value
+    dropped = [k for k in obj.model_args if k.startswith("aws_")]
+    if not dropped or not isinstance(value.get("model_args"), dict):
+        return value
+    return value | {
+        "model_args": value["model_args"] | dict.fromkeys(dropped, REDACTED)
+    }
 
 
 MODEL_DUMP_ARGS = {

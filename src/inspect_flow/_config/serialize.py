@@ -9,6 +9,7 @@ from inspect_flow._types.flow_types import FlowSpec, not_given
 from inspect_flow._util.pydantic_util import (
     REDACTED_CREDENTIALS_MESSAGE,
     callable_name,
+    dump_value,
     is_nameable_callable,
     model_dump,
     redacted_credential_path,
@@ -173,7 +174,7 @@ def _reject_redacted_models(data: Any) -> None:
 
 def _wire_fallback(obj: Any) -> Any:
     if serializes_to_registry_dict(obj):
-        return registry_value(obj)
+        return dump_value(obj)
     # only a registered callable has a reconstructable reference (its registry
     # name); an unregistered callable would encode as a file@name reference
     # that the runtime resolver, which looks up the registry, cannot rebuild
