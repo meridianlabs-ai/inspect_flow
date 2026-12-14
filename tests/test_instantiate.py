@@ -7,7 +7,8 @@ from botocore.client import BaseClient
 from inspect_ai import Task, task
 from inspect_ai.agent import Agent, AgentState, agent
 from inspect_ai.log import HeadlineMetric
-from inspect_ai.model import Model, get_model, model_roles
+from inspect_ai.model import Model, ModelAPI, get_model, model_roles, modelapi
+from inspect_ai.model._providers.mockllm import MockLLM
 from inspect_ai.review._policy import ReviewerPolicyConfig, ReviewPolicyConfig
 from inspect_ai.scorer._reducer.registry import reducer_log_name
 from inspect_ai.util import CheckpointConfig, SandboxEnvironmentSpec, TokenInterval
@@ -444,11 +445,72 @@ def test_model_roles_bound_while_task_is_built() -> None:
     spec = FlowSpec(
         tasks=[
             FlowTask(name="model_roles_task", model_roles={"grader": "mockllm/grader"}),
-            FlowTask(name="model_roles_task"),
+            FlowTask(
+                name="model_roles_task",
+                model=FlowModel(name="mockllm/second-model", role="grader"),
+            ),
         ]
     )
     tasks = instantiate_tasks(spec=spec, base_dir=".")
     assert [t.task.metadata for t in tasks] == [{"grader": "mockllm/grader"}, {}]
+    # the first task's grader role must not replace the second task's model
+    assert str(tasks[1].task.model) == "mockllm/second-model"
+    assert model_roles() == {}
+
+
+def test_model_roles_restored_when_task_build_fails() -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="instantiate_error_task",
+                model_roles={"grader": "mockllm/grader"},
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="Instantiation Error"):
+        instantiate_tasks(spec=spec, base_dir=".")
+    assert model_roles() == {}
+
+
+class ActiveModelProbe(MockLLM):
+    def __init__(self, model_name: str, **kwargs: Any) -> None:
+        super().__init__(model_name, **kwargs)
+        self.active_model = str(get_model())
+
+
+@modelapi(name="active_model_probe")
+def active_model_probe() -> type[ModelAPI]:
+    return ActiveModelProbe
+
+
+def test_role_provider_sees_task_model() -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="model_roles_task",
+                model=FlowModel(name="mockllm/task-model"),
+                model_roles={"grader": "active_model_probe/grader"},
+            )
+        ]
+    )
+    tasks = instantiate_tasks(spec=spec, base_dir=".")
+    grader = (tasks[0].task.model_roles or {})["grader"]
+    assert isinstance(grader, Model) and isinstance(grader.api, ActiveModelProbe)
+    assert grader.api.active_model == "mockllm/task-model"
+
+
+def test_role_provider_registered_by_task_file_is_refused() -> None:
+    # roles are bound before the task file is imported, as in inspect eval
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="tests/fixtures/task_file_provider.py@task_file_provider_task",
+                model_roles={"grader": "task_file_provider/grader"},
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="task_file_provider.*not recognized"):
+        instantiate_tasks(spec=spec, base_dir=".")
 
 
 @task

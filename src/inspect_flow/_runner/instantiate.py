@@ -16,6 +16,7 @@ from inspect_ai._util.registry import (
 )
 from inspect_ai.agent import Agent
 from inspect_ai.model import Model, ModelRoles, get_model
+from inspect_ai.model import model_roles as bound_model_roles
 from inspect_ai.model._model import (
     init_active_model,
     init_model_roles,
@@ -396,16 +397,21 @@ def _instantiate_task(spec: FlowSpec, flow_task: TaskSpec, base_dir: str) -> lis
     solver = (
         _create_solver(flow_task, flow_task.solver) if flow_task.solver else NOT_GIVEN
     )
+    if model:
+        init_active_model(model, model.config)
     model_roles = (
         resolve_model_roles(_create_model_roles(flow_task, flow_task.model_roles))
         if flow_task.model_roles
         else None
     )
-    if model:
-        init_active_model(model, model.config)
-    # as in inspect eval, so tasks that read model roles while built see them
+    # as in inspect eval, so tasks that read model roles while built see them;
+    # restored after so they do not reach the next task's setup
+    previous_roles = bound_model_roles()
     init_model_roles(model_roles or {})
-    tasks = _create_task(flow_task, base_dir=base_dir)
+    try:
+        tasks = _create_task(flow_task, base_dir=base_dir)
+    finally:
+        init_model_roles(previous_roles)
 
     # Try to preserve the task name provided in the flow_task, but if a file with multiple tasks is provided need to use the default names to ensure there are not duplicates.
     task_name = flow_task.name if len(tasks) == 1 else NOT_GIVEN
