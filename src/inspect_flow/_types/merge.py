@@ -57,10 +57,11 @@ def merge(base: _T, add: _T) -> _T:
     and `flow_metadata` are merged recursively rather than replaced.
 
     Live Inspect objects in untyped fields such as `args` are serialized as
-    Inspect records them in its logs. A live `Model` there has its
-    credentials redacted and its `aws_*` args marked as redacted, so a model
-    rebuilt from the result refuses to generate. Merge before creating the
-    live model, or supply its credentials through environment variables.
+    Inspect records them in its logs, so settings Inspect does not record are
+    lost. A credential Inspect redacts, or an `aws_*` arg that is not `None`,
+    is written as `<redacted>`, and a model rebuilt from such a value fails,
+    when it is created or at its first generate. Supply these settings
+    through environment variables instead.
 
     Example:
         ```python

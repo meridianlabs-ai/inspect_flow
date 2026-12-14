@@ -104,9 +104,9 @@ def dump_value(obj: Any) -> Any:
     Inspect leaves aws_* args out of a recorded model rather than redacting
     them, so a model rebuilt from the record would silently take AWS
     credentials and settings from its environment. Marking them lets the
-    redaction check refuse the spec, as it does for a `FlowModel`. An arg
-    set to `None` is written back as `None`, so the rebuilt model gets it
-    too rather than its provider's default.
+    redaction check refuse the spec. An arg set to `None` is written back as
+    `None`, so the rebuilt model gets it too rather than its provider's
+    default.
     """
     value = registry_value(obj)
     if not isinstance(obj, Model) or not isinstance(value, dict):

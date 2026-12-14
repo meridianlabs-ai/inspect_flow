@@ -304,9 +304,17 @@ def _aws_model() -> Model:
     )
 
 
-@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_transport_rejects_live_model_with_aws_args(
-    transport: Callable[[FlowSpec], FlowSpec],
+# the writers that must refuse a spec that would lose a model's aws_* args:
+# dump_spec, and the check the venv runner makes before writing flow.yaml
+# (called directly, as load_spec_data would refuse a marked dump on its own)
+_WRITERS = pytest.mark.parametrize(
+    "write", [dump_spec, validate_portable_spec], ids=["dump", "venv"]
+)
+
+
+@_WRITERS
+def test_writers_reject_live_model_with_aws_args(
+    write: Callable[[FlowSpec], object],
 ) -> None:
     # inspect leaves aws_* args out of a recorded model; rebuilt without them,
     # the model would run under the AWS credentials of the environment
@@ -322,19 +330,19 @@ def test_transport_rejects_live_model_with_aws_args(
         ValueError,
         match=r"tasks\[0\]\.solver\.args\.model\.model_args\.aws_access_key_id:",
     ):
-        transport(spec)
+        write(spec)
 
 
-@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_transport_rejects_live_model_with_aws_args_encoded_by_merge(
-    transport: Callable[[FlowSpec], FlowSpec],
+@_WRITERS
+def test_writers_reject_live_model_with_aws_args_encoded_by_merge(
+    write: Callable[[FlowSpec], object],
 ) -> None:
     task = merge(
         FlowTask(name="mod/task"),
         FlowTask(solver=FlowAgent(name="react", args={"model": _aws_model()})),
     )
     with pytest.raises(ValueError, match=r"model_args\.aws_access_key_id:"):
-        transport(FlowSpec(tasks=[task]))
+        write(FlowSpec(tasks=[task]))
 
 
 def test_config_marks_live_model_aws_args() -> None:
@@ -387,20 +395,20 @@ def test_transport_keeps_live_model_with_none_aws_args(
     }
 
 
-@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_transport_rejects_live_model_with_empty_aws_args(
-    transport: Callable[[FlowSpec], FlowSpec],
+@_WRITERS
+def test_writers_reject_live_model_with_empty_aws_args(
+    write: Callable[[FlowSpec], object],
 ) -> None:
     # AWS clients take an empty key as an explicit credential, unlike an
     # omitted one, so losing it would switch the model to the environment's
     model = get_model("mockllm/model", aws_access_key_id="", aws_secret_access_key="")
     with pytest.raises(ValueError, match=r"model_args\.aws_access_key_id:"):
-        transport(_agent_spec(model))
+        write(_agent_spec(model))
 
 
-@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_transport_rejects_live_model_with_aws_setting(
-    transport: Callable[[FlowSpec], FlowSpec],
+@_WRITERS
+def test_writers_reject_live_model_with_aws_setting(
+    write: Callable[[FlowSpec], object],
 ) -> None:
     # not a credential, but lost all the same: the rebuilt model would take the
     # region from its environment
@@ -408,7 +416,7 @@ def test_transport_rejects_live_model_with_aws_setting(
     with pytest.raises(
         ValueError, match=r"model_args\.aws_region: .*setting.*AWS_\* variable"
     ):
-        transport(_agent_spec(model))
+        write(_agent_spec(model))
 
 
 @pytest.mark.asyncio
