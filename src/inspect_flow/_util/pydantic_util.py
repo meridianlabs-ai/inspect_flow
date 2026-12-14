@@ -99,15 +99,8 @@ def serialize_fallback(obj: Any) -> Any:
 
 
 def dump_value(obj: Any) -> Any:
-    """`registry_value`, with the aws_* args of a live `Model` marked.
-
-    Inspect leaves aws_* args out of a recorded model rather than redacting
-    them, so a model rebuilt from the record would silently take AWS
-    credentials and settings from its environment. Marking them lets the
-    redaction check refuse the spec. An arg set to `None` is written back as
-    `None`, so the rebuilt model gets it too rather than its provider's
-    default.
-    """
+    # inspect leaves a live model's aws_* args out rather than redacting them;
+    # mark them so the redaction check refuses the spec (None stays None)
     value = registry_value(obj)
     if not isinstance(obj, Model) or not isinstance(value, dict):
         return value
