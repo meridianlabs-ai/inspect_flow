@@ -56,6 +56,12 @@ def merge(base: _T, add: _T) -> _T:
     (defaulting to `NotGiven`) are ignored. Nested fields like `config`
     and `flow_metadata` are merged recursively rather than replaced.
 
+    Live Inspect objects in untyped fields such as `args` are serialized as
+    Inspect records them in its logs. A live `Model` there has its
+    credentials redacted and its `aws_*` args marked as redacted, so a model
+    rebuilt from the result refuses to generate. Merge before creating the
+    live model, or supply its credentials through environment variables.
+
     Example:
         ```python
         base = FlowModel(name="openai/gpt-4o", config=GenerateConfig(temperature=0.3))

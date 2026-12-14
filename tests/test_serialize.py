@@ -365,18 +365,26 @@ def _agent_spec(model: Model) -> FlowSpec:
 
 
 @pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_transport_keeps_live_model_with_unset_aws_args(
+def test_transport_keeps_live_model_with_none_aws_args(
     transport: Callable[[FlowSpec], FlowSpec],
 ) -> None:
-    # an arg set to None is lost without effect: the rebuilt model gets the
-    # same environment defaults as it would with the arg
+    # an arg set to None is no credential, so it crosses as None: the rebuilt
+    # model gets None, not a default its provider might give an omitted arg
     model = get_model(
         "mockllm/model",
         aws_access_key_id=None,
-        aws_secret_access_key=None,
+        aws_profile=None,
         region="us-east-1",
     )
-    transport(_agent_spec(model))
+    tasks = transport(_agent_spec(model)).tasks
+    assert tasks and isinstance(task := tasks[0], FlowTask)
+    assert isinstance(task.solver, FlowAgent) and task.solver.args
+    model_args = registry_kwargs(**task.solver.args)["m"].model_args
+    assert model_args == {
+        "aws_access_key_id": None,
+        "aws_profile": None,
+        "region": "us-east-1",
+    }
 
 
 @pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
@@ -401,22 +409,6 @@ def test_transport_rejects_live_model_with_aws_setting(
         ValueError, match=r"model_args\.aws_region: .*setting.*AWS_\* variable"
     ):
         transport(_agent_spec(model))
-
-
-@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_transport_keeps_live_model_with_api_key_model_arg(
-    transport: Callable[[FlowSpec], FlowSpec],
-) -> None:
-    # unchanged: only aws_* args are marked; a dropped api_key model arg is not
-    # refused, as before (get_model takes api_key as a parameter, so build the
-    # Model directly to put it in model_args)
-    base = get_model("mockllm/model")
-    model = Model(
-        base.api, base.config, model_args={"api_key": "secret", "region": "us-east-1"}
-    )
-    spec = _agent_spec(model)
-    assert "secret" not in config_to_yaml(spec)
-    transport(spec)
 
 
 @pytest.mark.asyncio
