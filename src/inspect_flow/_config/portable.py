@@ -125,8 +125,12 @@ def validate_portable_spec(spec: FlowSpec) -> None:
 
     A live `Model` whose credentials Inspect redacts is not portable either,
     whether passed directly or held by a registered object such as a tool:
-    the rebuilt model would have no credentials. Supply them through
-    environment variables instead.
+    the rebuilt model would have no credentials. Nor is a live `Model` passed
+    directly with `aws_*` args, which Inspect leaves out: the rebuilt model
+    would take AWS credentials and settings from its environment. Supply them
+    through environment variables instead. A live model held by a registered
+    object loses its `aws_*` args before Flow sees it, so that case is not
+    detected.
 
     Every field is checked, including free-form containers (`args`,
     `metadata`, `flow_metadata`, scanner params) and any inline `FlowSpec` in

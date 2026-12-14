@@ -61,9 +61,10 @@ def survives_round_trip(obj: Any) -> bool:
 
 
 REDACTED_CREDENTIALS_MESSAGE = (
-    "A model credential is redacted here, so the model cannot be rebuilt "
-    "in another process. Supply the credentials through environment variables "
-    "instead."
+    "A model credential or setting is redacted here, so the model cannot be "
+    "rebuilt in another process. Supply it through environment variables "
+    "instead (for an aws_* arg, the matching AWS_* variable or the AWS "
+    "credential chain)."
 )
 
 
@@ -102,18 +103,26 @@ def dump_value(obj: Any) -> Any:
 
     Inspect leaves aws_* args out of a recorded model rather than redacting
     them, so a model rebuilt from the record would silently take AWS
-    credentials from its environment. Marking them lets the redaction check
-    refuse the spec, as it does for a `FlowModel`.
+    credentials and settings from its environment. Marking them lets the
+    redaction check refuse the spec, as it does for a `FlowModel`. An arg
+    set to `None` or `""` is not marked: the rebuilt model gets the same
+    environment defaults as it would with that arg.
     """
     value = registry_value(obj)
     if not isinstance(obj, Model) or not isinstance(value, dict):
         return value
-    dropped = [k for k in obj.model_args if k.startswith("aws_")]
+    dropped = [
+        k for k, v in obj.model_args.items() if k.startswith("aws_") and _is_set(v)
+    ]
     if not dropped or not isinstance(value.get("model_args"), dict):
         return value
     return value | {
         "model_args": value["model_args"] | dict.fromkeys(dropped, REDACTED)
     }
+
+
+def _is_set(value: Any) -> bool:
+    return value is not None and not (isinstance(value, str) and not value)
 
 
 MODEL_DUMP_ARGS = {

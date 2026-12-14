@@ -354,19 +354,73 @@ def test_config_marks_live_model_aws_args() -> None:
     }
 
 
-@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
-def test_transport_keeps_live_model_with_api_key_arg(
-    transport: Callable[[FlowSpec], FlowSpec],
-) -> None:
-    # unchanged: a dropped api_key is not refused for a live model, since the
-    # rebuilt model uses the provider's key from the environment
-    model = get_model("mockllm/model", api_key="secret", region="us-east-1")
-    spec = FlowSpec(
+def _agent_spec(model: Model) -> FlowSpec:
+    return FlowSpec(
         tasks=[
             FlowTask(name="mod/task", solver=FlowAgent(name="react", args={"m": model}))
         ]
     )
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_keeps_live_model_with_unset_aws_args(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    # an unset arg is lost without effect: the rebuilt model gets the same
+    # environment defaults as it would with the arg set to None or ""
+    model = get_model(
+        "mockllm/model", aws_session_token=None, aws_profile="", region="us-east-1"
+    )
+    transport(_agent_spec(model))
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_live_model_with_aws_setting(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    # not a credential, but lost all the same: the rebuilt model would take the
+    # region from its environment
+    model = get_model("mockllm/model", aws_region="us-west-2")
+    with pytest.raises(
+        ValueError, match=r"model_args\.aws_region: .*setting.*AWS_\* variable"
+    ):
+        transport(_agent_spec(model))
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_keeps_live_model_with_api_key_model_arg(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    # unchanged: only aws_* args are marked; a dropped api_key model arg is not
+    # refused, as before (get_model takes api_key as a parameter, so build the
+    # Model directly to put it in model_args)
+    base = get_model("mockllm/model")
+    model = Model(
+        base.api, base.config, model_args={"api_key": "secret", "region": "us-east-1"}
+    )
+    spec = _agent_spec(model)
+    assert "secret" not in config_to_yaml(spec)
     transport(spec)
+
+
+def test_merged_live_model_with_aws_args_refuses_to_generate() -> None:
+    # merge() encodes the live model with its aws_* args marked, so a model
+    # rebuilt from the merge, as an in-process run does, refuses to generate
+    # rather than silently using the AWS credentials of the environment
+    import asyncio
+
+    from inspect_ai._util.error import PrerequisiteError
+    from inspect_ai._util.registry import registry_kwargs
+
+    task = merge(
+        FlowTask(name="mod/task"),
+        FlowTask(solver=FlowAgent(name="react", args={"model": _aws_model()})),
+    )
+    assert isinstance(task.solver, FlowAgent) and task.solver.args
+    rebuilt = registry_kwargs(**task.solver.args)["model"]
+    assert isinstance(rebuilt, Model)
+    with pytest.raises(PrerequisiteError, match="aws_access_key_id"):
+        asyncio.run(rebuilt.generate("hello"))
 
 
 @pytest.mark.xfail(

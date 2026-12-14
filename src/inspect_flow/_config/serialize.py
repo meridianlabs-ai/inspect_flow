@@ -71,7 +71,9 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
             `model_args` (or factory args or a task's `extra_args.model`),
             such as `api_key` or `aws_*`,
             or in its request headers, or the credentials of a live model,
-            passed directly or held by a registered object. Supply
+            passed directly or held by a registered object, or the `aws_*`
+            args of a live model passed directly (those of a model held by a
+            registered object are lost before Flow sees them). Supply
             credentials through environment variables instead.
     """
     # JSON-mode serialization silently degrades non-finite floats (kept in
