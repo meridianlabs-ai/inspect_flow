@@ -7,7 +7,7 @@ from botocore.client import BaseClient
 from inspect_ai import Task, task
 from inspect_ai.agent import Agent, AgentState, agent
 from inspect_ai.log import HeadlineMetric
-from inspect_ai.model import Model, get_model
+from inspect_ai.model import Model, get_model, model_roles
 from inspect_ai.review._policy import ReviewerPolicyConfig, ReviewPolicyConfig
 from inspect_ai.scorer._reducer.registry import reducer_log_name
 from inspect_ai.util import CheckpointConfig, SandboxEnvironmentSpec, TokenInterval
@@ -433,6 +433,22 @@ def test_metadata_merged_with_task_metadata(
 ) -> None:
     tasks = instantiate_tasks(spec=FlowSpec(tasks=[flow_task]), base_dir=".")
     assert tasks[0].task.metadata == expected
+
+
+@task
+def model_roles_task() -> Task:
+    return Task(metadata={role: str(m) for role, m in model_roles().items()})
+
+
+def test_model_roles_bound_while_task_is_built() -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(name="model_roles_task", model_roles={"grader": "mockllm/grader"}),
+            FlowTask(name="model_roles_task"),
+        ]
+    )
+    tasks = instantiate_tasks(spec=spec, base_dir=".")
+    assert [t.task.metadata for t in tasks] == [{"grader": "mockllm/grader"}, {}]
 
 
 @task

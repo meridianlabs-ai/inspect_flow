@@ -16,7 +16,12 @@ from inspect_ai._util.registry import (
 )
 from inspect_ai.agent import Agent
 from inspect_ai.model import Model, ModelRoles, get_model
-from inspect_ai.model._model import init_active_model, resolve_models
+from inspect_ai.model._model import (
+    init_active_model,
+    init_model_roles,
+    resolve_models,
+)
+from inspect_ai.model._util import resolve_model_roles
 from inspect_ai.scorer import Scorer
 from inspect_ai.scorer._scorer import ScorerSpec
 from inspect_ai.solver import Solver
@@ -392,12 +397,14 @@ def _instantiate_task(spec: FlowSpec, flow_task: TaskSpec, base_dir: str) -> lis
         _create_solver(flow_task, flow_task.solver) if flow_task.solver else NOT_GIVEN
     )
     model_roles = (
-        _create_model_roles(flow_task, flow_task.model_roles)
+        resolve_model_roles(_create_model_roles(flow_task, flow_task.model_roles))
         if flow_task.model_roles
-        else NOT_GIVEN
+        else None
     )
     if model:
         init_active_model(model, model.config)
+    # as in inspect eval, so tasks that read model roles while built see them
+    init_model_roles(model_roles or {})
     tasks = _create_task(flow_task, base_dir=base_dir)
 
     # Try to preserve the task name provided in the flow_task, but if a file with multiple tasks is provided need to use the default names to ensure there are not duplicates.
@@ -451,7 +458,7 @@ def _instantiate_task(spec: FlowSpec, flow_task: TaskSpec, base_dir: str) -> lis
             headline_metric=ng(flow_task.headline_metric),
             model=model,
             config=ng(flow_task.config),
-            model_roles=model_roles,
+            model_roles=NOT_GIVEN if model_roles is None else model_roles,
             sandbox=ng(flow_task.sandbox),
             approval=ng(flow_task.approval),
             review=ng(flow_task.review),
