@@ -11,6 +11,8 @@ from typing import Any, NamedTuple
 import pytest
 import yaml
 from inspect_ai import Task
+from inspect_ai._util.error import PrerequisiteError
+from inspect_ai._util.registry import registry_kwargs
 from inspect_ai.model import GenerateConfig, Model, get_model
 from inspect_ai.solver import Solver, chain, generate
 from inspect_ai.tool import Tool, think, tool
@@ -290,6 +292,187 @@ def test_transport_names_first_redacted_value(
         tasks=[FlowTask(name="mod/task"), FlowTask(name="mod/task", solver=agent)]
     )
     with pytest.raises(ValueError, match=r"tasks\[1\]\.solver\.args\.first\.base_url:"):
+        transport(spec)
+
+
+def _aws_model() -> Model:
+    return get_model(
+        "mockllm/model",
+        aws_access_key_id="AKIAEXAMPLE",
+        aws_secret_access_key="s3cr3t-value",
+        region="us-east-1",
+    )
+
+
+# the writers that must refuse a spec that would lose a model's aws_* args:
+# dump_spec, and the check the venv runner makes before writing flow.yaml
+# (called directly, as load_spec_data would refuse a marked dump on its own)
+_WRITERS = pytest.mark.parametrize(
+    "write", [dump_spec, validate_portable_spec], ids=["dump", "venv"]
+)
+
+
+@_WRITERS
+def test_writers_reject_live_model_with_aws_args(
+    write: Callable[[FlowSpec], object],
+) -> None:
+    # inspect leaves aws_* args out of a recorded model; rebuilt without them,
+    # the model would run under the AWS credentials of the environment
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"model": _aws_model()}),
+            )
+        ]
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"tasks\[0\]\.solver\.args\.model\.model_args\.aws_access_key_id:",
+    ):
+        write(spec)
+
+
+@_WRITERS
+def test_writers_reject_live_model_with_aws_args_encoded_by_merge(
+    write: Callable[[FlowSpec], object],
+) -> None:
+    task = merge(
+        FlowTask(name="mod/task"),
+        FlowTask(solver=FlowAgent(name="react", args={"model": _aws_model()})),
+    )
+    with pytest.raises(ValueError, match=r"model_args\.aws_access_key_id:"):
+        write(FlowSpec(tasks=[task]))
+
+
+def test_config_marks_live_model_aws_args() -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(name="react", args={"model": _aws_model()}),
+            )
+        ]
+    )
+    text = config_to_yaml(spec)
+    assert "AKIAEXAMPLE" not in text and "s3cr3t-value" not in text
+    args = yaml.safe_load(text)["tasks"][0]["solver"]["args"]["model"]["model_args"]
+    assert args == {
+        "region": "us-east-1",
+        "aws_access_key_id": "<redacted>",
+        "aws_secret_access_key": "<redacted>",
+    }
+
+
+def _agent_spec(model: Model) -> FlowSpec:
+    return FlowSpec(
+        tasks=[
+            FlowTask(name="mod/task", solver=FlowAgent(name="react", args={"m": model}))
+        ]
+    )
+
+
+@_WRITERS
+def test_writers_reject_bedrock_model_built_from_its_provider(
+    write: Callable[[FlowSpec], object],
+) -> None:
+    # Model(api) leaves model_args empty: the keys are only on the provider,
+    # which uses them over any model_args the Model is given
+    api = get_model(
+        "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        aws_access_key_id="AKIAEXAMPLE",
+        aws_secret_access_key="s3cr3t-value",
+    ).api
+    for model_args in [None, {"aws_access_key_id": None}]:
+        model = Model(api, GenerateConfig(), model_args)
+        with pytest.raises(ValueError, match=r"model_args\.aws_access_key_id:"):
+            write(_agent_spec(model))
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_keeps_live_model_with_none_aws_args(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    # an arg set to None is no credential, so it crosses as None: the rebuilt
+    # model gets None, not a default its provider might give an omitted arg
+    model = get_model(
+        "mockllm/model",
+        aws_access_key_id=None,
+        aws_profile=None,
+        region="us-east-1",
+    )
+    tasks = transport(_agent_spec(model)).tasks
+    assert tasks and isinstance(task := tasks[0], FlowTask)
+    assert isinstance(task.solver, FlowAgent) and task.solver.args
+    model_args = registry_kwargs(**task.solver.args)["m"].model_args
+    assert model_args == {
+        "aws_access_key_id": None,
+        "aws_profile": None,
+        "region": "us-east-1",
+    }
+
+
+@_WRITERS
+def test_writers_reject_live_model_with_empty_aws_args(
+    write: Callable[[FlowSpec], object],
+) -> None:
+    # AWS clients take an empty key as an explicit credential, unlike an
+    # omitted one, so losing it would switch the model to the environment's
+    model = get_model("mockllm/model", aws_access_key_id="", aws_secret_access_key="")
+    with pytest.raises(ValueError, match=r"model_args\.aws_access_key_id:"):
+        write(_agent_spec(model))
+
+
+@_WRITERS
+def test_writers_reject_live_model_with_aws_setting(
+    write: Callable[[FlowSpec], object],
+) -> None:
+    # not a credential, but lost all the same: the rebuilt model would take the
+    # region from its environment
+    model = get_model("mockllm/model", aws_region="us-west-2")
+    with pytest.raises(
+        ValueError, match=r"model_args\.aws_region: .*setting.*AWS_\* variable"
+    ):
+        write(_agent_spec(model))
+
+
+@pytest.mark.asyncio
+async def test_merged_live_model_with_aws_args_refuses_to_generate() -> None:
+    # merge() encodes the live model with its aws_* args marked, so a model
+    # rebuilt from the merge, as an in-process run does, refuses to generate
+    # rather than silently using the AWS credentials of the environment
+    task = merge(
+        FlowTask(name="mod/task"),
+        FlowTask(solver=FlowAgent(name="react", args={"model": _aws_model()})),
+    )
+    assert isinstance(task.solver, FlowAgent) and task.solver.args
+    rebuilt = registry_kwargs(**task.solver.args)["model"]
+    assert isinstance(rebuilt, Model)
+    with pytest.raises(PrerequisiteError, match="aws_access_key_id"):
+        await rebuilt.generate("hello")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=pytest.fail.Exception,
+    reason="inspect records a registered object's params when it is created, "
+    "so flow never sees the live model or its aws_* args",
+)
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_registered_object_with_aws_model(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="mod/task",
+                solver=FlowAgent(
+                    name="react", args={"tools": [model_tool(_aws_model())]}
+                ),
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match=r"aws_access_key_id"):
         transport(spec)
 
 

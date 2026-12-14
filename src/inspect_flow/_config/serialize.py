@@ -9,6 +9,7 @@ from inspect_flow._types.flow_types import FlowSpec, not_given
 from inspect_flow._util.pydantic_util import (
     REDACTED_CREDENTIALS_MESSAGE,
     callable_name,
+    dump_value,
     is_nameable_callable,
     model_dump,
     redacted_credential_path,
@@ -70,7 +71,10 @@ def dump_spec(spec: FlowSpec) -> dict[str, Any]:
             `model_args` (or factory args or a task's `extra_args.model`),
             such as `api_key` or `aws_*`,
             or in its request headers, or the credentials of a live model,
-            passed directly or held by a registered object. Supply
+            passed directly or held by a registered object, or an `aws_*`
+            arg that is not `None` of a live model passed directly (those of
+            a model held by a registered object are lost before Flow sees
+            them). Supply
             credentials through environment variables instead.
     """
     # JSON-mode serialization silently degrades non-finite floats (kept in
@@ -173,7 +177,7 @@ def _reject_redacted_models(data: Any) -> None:
 
 def _wire_fallback(obj: Any) -> Any:
     if serializes_to_registry_dict(obj):
-        return registry_value(obj)
+        return dump_value(obj)
     # only a registered callable has a reconstructable reference (its registry
     # name); an unregistered callable would encode as a file@name reference
     # that the runtime resolver, which looks up the registry, cannot rebuild
