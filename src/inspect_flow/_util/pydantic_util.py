@@ -105,24 +105,21 @@ def dump_value(obj: Any) -> Any:
     them, so a model rebuilt from the record would silently take AWS
     credentials and settings from its environment. Marking them lets the
     redaction check refuse the spec, as it does for a `FlowModel`. An arg
-    set to `None` or `""` is not marked: the rebuilt model gets the same
-    environment defaults as it would with that arg.
+    set to `None` is not marked: the rebuilt model gets the same environment
+    defaults as it would with that arg. An empty string is marked, since AWS
+    clients take it as an explicit (empty) credential.
     """
     value = registry_value(obj)
     if not isinstance(obj, Model) or not isinstance(value, dict):
         return value
     dropped = [
-        k for k, v in obj.model_args.items() if k.startswith("aws_") and _is_set(v)
+        k for k, v in obj.model_args.items() if k.startswith("aws_") and v is not None
     ]
     if not dropped or not isinstance(value.get("model_args"), dict):
         return value
     return value | {
         "model_args": value["model_args"] | dict.fromkeys(dropped, REDACTED)
     }
-
-
-def _is_set(value: Any) -> bool:
-    return value is not None and not (isinstance(value, str) and not value)
 
 
 MODEL_DUMP_ARGS = {

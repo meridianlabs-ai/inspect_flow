@@ -11,6 +11,8 @@ from typing import Any, NamedTuple
 import pytest
 import yaml
 from inspect_ai import Task
+from inspect_ai._util.error import PrerequisiteError
+from inspect_ai._util.registry import registry_kwargs
 from inspect_ai.model import GenerateConfig, Model, get_model
 from inspect_ai.solver import Solver, chain, generate
 from inspect_ai.tool import Tool, think, tool
@@ -366,12 +368,26 @@ def _agent_spec(model: Model) -> FlowSpec:
 def test_transport_keeps_live_model_with_unset_aws_args(
     transport: Callable[[FlowSpec], FlowSpec],
 ) -> None:
-    # an unset arg is lost without effect: the rebuilt model gets the same
-    # environment defaults as it would with the arg set to None or ""
+    # an arg set to None is lost without effect: the rebuilt model gets the
+    # same environment defaults as it would with the arg
     model = get_model(
-        "mockllm/model", aws_session_token=None, aws_profile="", region="us-east-1"
+        "mockllm/model",
+        aws_access_key_id=None,
+        aws_secret_access_key=None,
+        region="us-east-1",
     )
     transport(_agent_spec(model))
+
+
+@pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
+def test_transport_rejects_live_model_with_empty_aws_args(
+    transport: Callable[[FlowSpec], FlowSpec],
+) -> None:
+    # AWS clients take an empty key as an explicit credential, unlike an
+    # omitted one, so losing it would switch the model to the environment's
+    model = get_model("mockllm/model", aws_access_key_id="", aws_secret_access_key="")
+    with pytest.raises(ValueError, match=r"model_args\.aws_access_key_id:"):
+        transport(_agent_spec(model))
 
 
 @pytest.mark.parametrize("transport", [_json_transport, _yaml_transport])
@@ -403,15 +419,11 @@ def test_transport_keeps_live_model_with_api_key_model_arg(
     transport(spec)
 
 
-def test_merged_live_model_with_aws_args_refuses_to_generate() -> None:
+@pytest.mark.asyncio
+async def test_merged_live_model_with_aws_args_refuses_to_generate() -> None:
     # merge() encodes the live model with its aws_* args marked, so a model
     # rebuilt from the merge, as an in-process run does, refuses to generate
     # rather than silently using the AWS credentials of the environment
-    import asyncio
-
-    from inspect_ai._util.error import PrerequisiteError
-    from inspect_ai._util.registry import registry_kwargs
-
     task = merge(
         FlowTask(name="mod/task"),
         FlowTask(solver=FlowAgent(name="react", args={"model": _aws_model()})),
@@ -420,11 +432,12 @@ def test_merged_live_model_with_aws_args_refuses_to_generate() -> None:
     rebuilt = registry_kwargs(**task.solver.args)["model"]
     assert isinstance(rebuilt, Model)
     with pytest.raises(PrerequisiteError, match="aws_access_key_id"):
-        asyncio.run(rebuilt.generate("hello"))
+        await rebuilt.generate("hello")
 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=pytest.fail.Exception,
     reason="inspect records a registered object's params when it is created, "
     "so flow never sees the live model or its aws_* args",
 )
