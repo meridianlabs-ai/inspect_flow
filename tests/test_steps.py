@@ -1260,6 +1260,7 @@ def test_cli_scan_rejects_model_role_without_assignment(
     assert isinstance(result.exception, PrerequisiteError)
     assert "role=model" in str(result.exception)
     assert not mock_scan.called
+    assert not (tmp_path / "scout.yaml").exists()
 
 
 def test_scan_writes_scout_project_file(tmp_path: Path) -> None:
