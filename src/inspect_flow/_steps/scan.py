@@ -219,6 +219,13 @@ def scan(
     )
     parsed_model_roles: dict[str, str | Model] | None = None
     if model_role:
+        # Inspect's parser skips a binding without "=", which would make an
+        # empty map that clears the scan job's roles
+        if any("=" not in binding for binding in model_role):
+            raise PrerequisiteError(
+                "Each model role must be given as role=model, "
+                "e.g. grader=openai/gpt-4o."
+            )
         parsed_model_roles = {}
         for role, value in parse_model_role_cli_args(model_role).items():
             if not isinstance(value, (str, Model)):
