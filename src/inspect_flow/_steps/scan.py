@@ -157,6 +157,13 @@ def scan(
     Returns:
         Scout's `Status` describing the completed scan.
     """
+    # Inspect's parser skips a binding without "=", which would make an empty
+    # map that clears the scan job's roles; reject it before any side effect
+    if any("=" not in binding for binding in model_role):
+        raise PrerequisiteError(
+            "Each model role must be given as role=model, e.g. grader=openai/gpt-4o."
+        )
+
     flow_display = get_display_type()
     scout_display: Literal["rich", "plain", "log", "none"] = (
         "rich" if flow_display in ("full", "conversation") else flow_display

@@ -1230,6 +1230,39 @@ def test_scan_rejects_list_valued_model_role(tmp_path: Path) -> None:
             scan([log], scanners=[], model_role=("grader=mockllm/a,mockllm/b",))
 
 
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [
+        pytest.param(["--model-role", "grader"], {}, id="flag"),
+        pytest.param([], {"SCOUT_SCAN_MODEL_ROLE": "grader"}, id="environment"),
+    ],
+)
+def test_cli_scan_rejects_model_role_without_assignment(
+    tmp_path: Path, args: list[str], env: dict[str, str]
+) -> None:
+    """A model role without `=` is an error, not an empty role map that would
+    clear the scan job's roles."""
+    from unittest.mock import patch
+
+    from click.testing import CliRunner
+    from inspect_flow._cli.step import step_command
+
+    scanners = Path(__file__).parent / "local_eval/src/local_eval/my_scanners.py"
+
+    with patch("inspect_flow._steps.scan.scout_scan") as mock_scan:
+        result = CliRunner().invoke(
+            step_command,
+            ["scan", _make_log(tmp_path), "--scanners", str(scanners), *args],
+            env=env,
+        )
+
+    assert result.exit_code != 0
+    assert isinstance(result.exception, PrerequisiteError)
+    assert "role=model" in str(result.exception)
+    assert not mock_scan.called
+    assert not (tmp_path / "scout.yaml").exists()
+
+
 def test_scan_writes_scout_project_file(tmp_path: Path) -> None:
     """`scan` writes a scout.yaml in the parent of the scans dir with
     `transcripts` set to the log dir and `scans` set to the scans dir."""
