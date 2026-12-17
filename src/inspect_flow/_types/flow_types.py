@@ -1065,7 +1065,7 @@ class FlowOptions(FlowBase):
 
     tamper_evident_store: str | None | NotGiven = Field(
         default=not_given,
-        description="URL of the tamper-evident store: `s3://bucket/prefix`, or an HTTP store such as `https://host:port/store` (`http://127.0.0.1:port/store` for a local test). An HTTP store needs inspect-ai 0.3.298 or later in the evaluation environment, and the append token in `INSPECT_TAMPER_EVIDENT_TOKEN` in the environment flow runs from. Keep the token out of `env`, which is saved in `flow.yaml`, and out of the URL. Each sample writes its events there as it runs. Unset (the default) turns tamper-evident logs off. Experimental: not yet a stable API; may change without notice.",
+        description="URL of the tamper-evident store: `s3://bucket/prefix`, or an HTTP store such as `https://host:port/store`. Use `https` across a network: plain `http` sends the append token and each eval's nonce in clear text, so keep it to a local test (`http://127.0.0.1:port/store`). An HTTP store needs inspect-ai 0.3.298 or later in the evaluation environment, and the append token in `INSPECT_TAMPER_EVIDENT_TOKEN` in the environment flow runs from. Keep the token out of `env`, which is saved in `flow.yaml`, and out of the URL. Samples write their events to the store as they run. A reused completed log adds no records, so to record every sample use an empty log directory and leave `store.read` off. Unset (the default) turns tamper-evident logs off. Experimental: not yet a stable API; may change without notice.",
     )
 
     bundle_url_mappings: dict[str, str] | None | NotGiven = Field(
