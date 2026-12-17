@@ -1065,7 +1065,7 @@ class FlowOptions(FlowBase):
 
     tamper_evident_store: str | None | NotGiven = Field(
         default=not_given,
-        description="URL of the tamper-evident store (`s3://bucket/prefix`). Each sample writes its events there as it runs. Unset (the default) turns tamper-evident logs off. Experimental: not yet a stable API; may change without notice.",
+        description="URL of the tamper-evident store (`s3://bucket/prefix`, or `http(s)://host:port/store` with a token in `INSPECT_TAMPER_EVIDENT_TOKEN`). Each sample writes its events there as it runs. Unset (the default) turns tamper-evident logs off. Experimental: not yet a stable API; may change without notice.",
     )
 
     bundle_url_mappings: dict[str, str] | None | NotGiven = Field(
