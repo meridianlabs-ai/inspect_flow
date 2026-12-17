@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.19.0](https://github.com/meridianlabs-ai/inspect_flow/compare/v0.18.0...v0.19.0) (2026-12-17)
+
+
+### Features
+
+* require Python 3.11 or newer (&lt;a ([cf2c4a7](https://github.com/meridianlabs-ai/inspect_flow/commit/cf2c4a7b8025e7a482cf80fc2f9a572ed5ad3555))
+
+
+### Bug Fixes
+
+* refuse a live Model whose aws_* args would be lost in another process ([#1036](https://github.com/meridianlabs-ai/inspect_flow/issues/1036)) ([27d4f37](https://github.com/meridianlabs-ai/inspect_flow/commit/27d4f37eb5d3ae3405ce9ccb920d9236d6441edf))
+* scan step rejects a model role without "=" instead of clearing the scan job's roles ([#1044](https://github.com/meridianlabs-ai/inspect_flow/issues/1044)) ([3e07c77](https://github.com/meridianlabs-ai/inspect_flow/commit/3e07c7765be5118a207f871bc0203df2ba2fa0ad))
+
 ## [0.18.0](https://github.com/meridianlabs-ai/inspect_flow/compare/v0.17.1...v0.18.0) (2026-12-09)
 
 
