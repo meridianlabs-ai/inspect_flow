@@ -10,7 +10,7 @@ jobs:
         permissions:
             contents: write
             pull-requests: write
-        uses: meridianlabs-ai/actions/.github/workflows/release-please-python.yml@5cfe113c2d58ced653e4e56d36dc054c4ec7e17b # main
+        uses: meridianlabs-ai/actions/.github/workflows/release-please-python.yml@3600437e862510966101566e3d02213d6f7e7fc7 # main
         with:
             approvers: "ransomr jjallaire dragonstyle"
         # Only the secrets the reusable workflow uses, not `secrets: inherit`, so
@@ -27,7 +27,7 @@ jobs:
         if: ${{ needs.release-please.outputs.release_created }}
         runs-on: ubuntu-latest
         steps:
-            - uses: meridianlabs-ai/actions/slack-release-announce@5cfe113c2d58ced653e4e56d36dc054c4ec7e17b # main
+            - uses: meridianlabs-ai/actions/slack-release-announce@3600437e862510966101566e3d02213d6f7e7fc7 # main
               with:
                   webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
                   title: ":rocket: inspect-flow ${{ needs.release-please.outputs.tag_name }} released"
@@ -46,7 +46,7 @@ jobs:
         if: ${{ needs.release-please.outputs.release_created }}
         permissions:
             contents: read
-        uses: meridianlabs-ai/actions/.github/workflows/build-python-dist.yml@5cfe113c2d58ced653e4e56d36dc054c4ec7e17b # main
+        uses: meridianlabs-ai/actions/.github/workflows/build-python-dist.yml@3600437e862510966101566e3d02213d6f7e7fc7 # main
         with:
             python-version: "3.11"
 
@@ -82,7 +82,7 @@ jobs:
             contents: read
             pages: write
             id-token: write
-        uses: meridianlabs-ai/actions/.github/workflows/publish-docs.yml@5cfe113c2d58ced653e4e56d36dc054c4ec7e17b # main
+        uses: meridianlabs-ai/actions/.github/workflows/publish-docs.yml@3600437e862510966101566e3d02213d6f7e7fc7 # main
         with:
             tag: ${{ needs.release-please.outputs.tag_name }}
             python-version: "3.11"
