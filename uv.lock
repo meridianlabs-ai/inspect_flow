@@ -31,6 +31,9 @@ inspect-ai = false
 inspect-scout = false
 openai = { timestamp = "0001-01-01T00:00:00Z", span = "PT6H" }
 
+[manifest]
+constraints = [{ name = "pyarrow-stubs", specifier = "<26" }]
+
 [[package]]
 name = "agent-client-protocol"
 version = "1.1.0"
@@ -3962,14 +3965,14 @@ wheels = [
 
 [[package]]
 name = "pyarrow-stubs"
-version = "26.0.1.20261221"
+version = "20.0.0.20261214"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyarrow" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6f/e7/fbbfa6e00c964cb467e6bb6772b1a320658bfadbae6673b0b53e5507627e/pyarrow_stubs-26.0.1.20261221.tar.gz", hash = "sha256:ac843ab21b0d38d3e7c463710cae5bc43a40222d9789c5a649845ada02495f52", size = 379829, upload-time = "2026-12-21T02:36:26.356Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/b9/f7732412152bb171b0d038847a041dbf26598a38e03c1d29081322901a05/pyarrow_stubs-20.0.0.20261214.tar.gz", hash = "sha256:0c742b00305fc3a3d4577c100a2e217c0021c8b80368c4b18327295b1863e16b", size = 238246, upload-time = "2026-12-14T07:02:38.234Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ea/5d/4429ef69e05c332822ecbb92bf9b3a7303c266dcc23d33f7659ae3888df7/pyarrow_stubs-26.0.1.20261221-py3-none-any.whl", hash = "sha256:f915ce9e2ee9ed6f8fb5d8af51c613688a8ab1c25b01db9f73044a4edf21440c", size = 247073, upload-time = "2026-12-21T02:36:24.608Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/4b/139a6f6cde3b86493ca8538dd4ffdeb179f031b60eb74730260dd702b8e3/pyarrow_stubs-20.0.0.20261214-py3-none-any.whl", hash = "sha256:c66c409ae3e607c0547ba2f7067fa3c69bcd47c58f9f7793cbb99404b07161be", size = 235983, upload-time = "2026-12-14T07:02:36.892Z" },
 ]
 
 [[package]]
