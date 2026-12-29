@@ -99,7 +99,7 @@ def test_missing_task_identifier(tmp_path: Path) -> None:
 def test_task_identifier_version_bump(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A store created at one task-identifier version is migrated on access by newer code."""
+    """Newer code finds logs in a store created at an older task-identifier version."""
     store_path = str(tmp_path)
 
     def set_version(version: int) -> str:
@@ -135,11 +135,16 @@ def test_task_identifier_version_bump(
     # Bump the task identifier version: newer code reads/writes the new column.
     new_col = set_version(2)
 
-    # Reading triggers on-demand migration: the new column is added and backfilled.
+    # A lookup computes the missing identifiers in memory and writes nothing, so a
+    # read-only store works and `--no-store-write` is honoured.
     store = DeltaLakeStore(store_path=store_path)
+    revision = store._open_table(LOGS).version()
     logs = store.search_for_logs({entry.task_identifier})
     assert logs[entry.task_identifier].log_file == log1_path
+    assert store._open_table(LOGS).version() == revision
 
+    # Appending new logs migrates: the new column is added and backfilled.
+    store.import_log_path(dir2base, recursive=True)
     migrated = store._open_table(LOGS).to_pyarrow_table()
     assert new_col in migrated.column_names
     migrated_ids = {
@@ -155,8 +160,7 @@ def test_task_identifier_version_bump(
     assert migrated_ids[log1_path][0] == entry.task_identifier
     assert migrated_ids[log1_path][1] == entry.task_identifier
 
-    # Appending new logs under the bumped version works against the legacy table.
-    store.import_log_path(dir2base, recursive=True)
+    # Logs appended under the bumped version are found.
     log2_name = "2026-01-09T18-27-59+00-00_mmlu-0-shot_AaMwC64MK8EccYgfhUqy3n.eval"
     log2_path = dir2 + "/" + log2_name
     entry2 = _file_to_log_entry(log2_path)
