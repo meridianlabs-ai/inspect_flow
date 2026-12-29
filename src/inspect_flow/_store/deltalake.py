@@ -445,7 +445,7 @@ class DeltaLakeStore(FlowStoreInternal):
         if not entries:
             return 0
         task_ids = {e.task_identifier for e in entries}
-        existing_logs = self._get_logs(task_ids)
+        existing_logs = self._get_logs(task_ids, write=not dry_run)
         new_entries = [
             e
             for e in entries
@@ -520,9 +520,9 @@ class DeltaLakeStore(FlowStoreInternal):
     def _get_logs(self, task_ids: set[str], write: bool = True) -> dict[str, set[str]]:
         if write:
             self._set_task_identifiers()
-        computed = (
-            {} if write else self._compute_task_identifiers(self._open_table(LOGS))
-        )
+            computed = {}
+        else:
+            computed = self._compute_task_identifiers(self._open_table(LOGS))
 
         result: dict[str, set[str]] = {}
         for log_path, task_id in computed.items():

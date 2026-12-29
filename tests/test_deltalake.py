@@ -16,6 +16,7 @@ from inspect_flow._store.deltalake import (
     _file_to_log_entry,
     _task_id_col,
 )
+from rich.console import Console
 from semver import Version
 
 parent = str(Path.cwd() / "tests/test_logs")
@@ -97,7 +98,7 @@ def test_missing_task_identifier(tmp_path: Path) -> None:
 
 
 def test_task_identifier_version_bump(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recording_console: Console
 ) -> None:
     """Newer code finds logs in a store created at an older task-identifier version."""
     store_path = str(tmp_path)
@@ -141,6 +142,12 @@ def test_task_identifier_version_bump(
     revision = store._open_table(LOGS).version()
     logs = store.search_for_logs({entry.task_identifier})
     assert logs[entry.task_identifier].log_file == log1_path
+    assert store._open_table(LOGS).version() == revision
+
+    # A dry-run import recognizes the logs already in the store and writes nothing.
+    recording_console.export_text()
+    store.import_log_path(dir1base, recursive=True, dry_run=True)
+    assert "Imported 0 new logs to store" in recording_console.export_text()
     assert store._open_table(LOGS).version() == revision
 
     # Appending new logs migrates: the new column is added and backfilled.
