@@ -12,7 +12,7 @@ jobs:
             pull-requests: write
         uses: meridianlabs-ai/actions/.github/workflows/release-please-python.yml@3600437e862510966101566e3d02213d6f7e7fc7 # main
         with:
-            approvers: "ransomr jjallaire dragonstyle"
+            approvers: "ransomr dragonstyle"
         # Only the secrets the reusable workflow uses, not `secrets: inherit`, so
         # the other repository and organization secrets stay out of it.
         secrets:
