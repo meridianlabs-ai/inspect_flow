@@ -63,7 +63,15 @@ dev = [
 ]
 
 [dependency-groups]
-dev = ["inspect-flow[dev]", "local-eval"]
+dev = [
+    "inspect-flow[dev]",
+    "local-eval",
+    # 26 narrows __arrow_c_stream__'s requested_schema to CapsuleType, so pyright
+    # rejects passing a pa.Table to deltalake. Remove once fixed:
+    # https://github.com/zen-xu/pyarrow-stubs/issues/321
+    # Not a uv constraint: those break py-build's --require-hashes install.
+    "pyarrow-stubs<26",
+]
 
 [tool.uv.sources]
 local-eval = { path = "tests/local_eval", editable = true }
@@ -97,10 +105,6 @@ required-environments = ["sys_platform == 'linux' and platform_machine == 'x86_6
 required-version = ">=0.13.4"
 # Only resolve releases at least 7 days old (see CONTRIBUTING.md).
 exclude-newer = "7 days"
-# pyarrow-stubs 26 narrows __arrow_c_stream__'s requested_schema to CapsuleType,
-# so pyright rejects passing a pa.Table to deltalake. Remove once fixed:
-# https://github.com/zen-xu/pyarrow-stubs/issues/321
-constraint-dependencies = ["pyarrow-stubs<26"]
 
 # 6 hours for direct dependencies that are a model provider SDK, and no
 # cooldown for Inspect packages; see CONTRIBUTING.md.

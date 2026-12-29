@@ -31,9 +31,6 @@ inspect-ai = false
 inspect-scout = false
 openai = { timestamp = "0001-01-01T00:00:00Z", span = "PT6H" }
 
-[manifest]
-constraints = [{ name = "pyarrow-stubs", specifier = "<26" }]
-
 [[package]]
 name = "agent-client-protocol"
 version = "1.1.0"
@@ -1865,6 +1862,7 @@ doc = [
 dev = [
     { name = "inspect-flow", extra = ["dev"] },
     { name = "local-eval" },
+    { name = "pyarrow-stubs" },
 ]
 
 [package.metadata]
@@ -1911,6 +1909,7 @@ provides-extras = ["dev", "doc"]
 dev = [
     { name = "inspect-flow", extras = ["dev"] },
     { name = "local-eval", editable = "tests/local_eval" },
+    { name = "pyarrow-stubs", specifier = "<26" },
 ]
 
 [[package]]
