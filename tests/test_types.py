@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import pytest
 import yaml
 from inspect_ai.model import GenerateConfig
+from inspect_ai.scorer import exact
 from inspect_flow import (
     FlowDefaults,
     FlowModel,
@@ -13,6 +15,7 @@ from inspect_flow._config.write import config_to_yaml
 from inspect_flow._types.factories import tasks_matrix
 from inspect_flow._types.flow_types import FlowAgent, FlowScorer, not_given
 from inspect_flow._util.pydantic_util import model_dump
+from pydantic import ValidationError
 from pydantic_core import to_jsonable_python
 
 
@@ -134,6 +137,20 @@ def test_scorer_dict_with_flow_scorer_fields_is_one_scorer():
     assert task.scorer == FlowScorer(name="match")
     task = FlowTask.model_validate({"scorer": model_dump(not_given)})
     assert task.scorer == not_given
+
+
+@pytest.mark.parametrize(
+    "scorer",
+    [
+        {"name": "exact", "args": FlowScorer(name="match")},
+        {"factory": FlowScorer(factory=exact)},
+    ],
+)
+def test_scorer_dict_that_dumps_as_a_flow_scorer_is_refused(
+    scorer: dict[str, str | FlowScorer],
+):
+    with pytest.raises(ValidationError, match="FlowScorer field names"):
+        FlowTask(scorer=scorer)
 
 
 def test_task_none_model_name():

@@ -71,6 +71,8 @@ from inspect_flow._util.pydantic_util import (
     api_key_for_dump,
     base_url_for_dump,
     config_for_dump,
+    dump_value,
+    dumps_as_fields,
     model_args_serialized,
     model_dump,
     model_factory_for_dump,
@@ -597,14 +599,32 @@ class FlowFactory(BaseModel, Generic[R], arbitrary_types_allowed=True):
         return self.factory(**self.args)
 
 
-def _reject_dumped_scorer(value: Any) -> Any:
+def _validate_scorer_dict(value: Any) -> Any:
     # a live Scorer dumps to a dict that would load as scorers named for its keys
     if is_registry_dict(value):
         raise ValueError(
             f"Scorer object {value['name']!r} cannot be recreated from a dump. "
             "Use FlowScorer or a scorer name string."
         )
+    # its dump could load as a single FlowScorer
+    if isinstance(value, Mapping) and value.keys() <= FlowScorer.model_fields.keys():
+        raise ValueError(
+            f"A dict of scorers cannot use only FlowScorer field names "
+            f"({', '.join(FlowScorer.model_fields)}) as score names."
+        )
     return value
+
+
+def _scorer_for_dump(scorer: Any) -> Any:
+    # a scorer that dumps as its fields could load as other scorers; dump it
+    # like any live scorer, which does not load
+    if dumps_as_fields(scorer):
+        return dump_value(scorer)
+    if isinstance(scorer, Mapping):
+        return {name: _scorer_for_dump(s) for name, s in scorer.items()}
+    if isinstance(scorer, Sequence) and not isinstance(scorer, str):
+        return [_scorer_for_dump(s) for s in scorer]
+    return scorer
 
 
 class FlowTask(FlowBase, arbitrary_types_allowed=True):
@@ -658,7 +678,7 @@ class FlowTask(FlowBase, arbitrary_types_allowed=True):
             | NotGiven
             | Annotated[
                 Mapping[str, str | FlowScorer | Scorer],
-                BeforeValidator(_reject_dumped_scorer),
+                BeforeValidator(_validate_scorer_dict),
             ],
             # `{"name": "match"}` also fits the mapping: keep reading it as a FlowScorer
             Field(union_mode="left_to_right"),
@@ -809,6 +829,10 @@ class FlowTask(FlowBase, arbitrary_types_allowed=True):
         return handler(
             config_for_dump(config, info, live_model=isinstance(self.model, Model))
         )
+
+    @field_serializer("scorer")
+    def _serialize_scorer(self, scorer: Any) -> Any:
+        return _scorer_for_dump(scorer)
 
     @property
     def model_name(self) -> str | None | NotGiven:

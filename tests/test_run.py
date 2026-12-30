@@ -2,6 +2,7 @@ import json
 import logging
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -17,6 +18,7 @@ from inspect_ai.approval._policy import ApprovalPolicyConfig, ApproverPolicyConf
 from inspect_ai.log import EEEOptions
 from inspect_ai.model import GenerateConfig, Model, ModelName, ModelOutput
 from inspect_ai.review._policy import ReviewerPolicyConfig, ReviewPolicyConfig
+from inspect_ai.scorer import Score, Scorer, Target, accuracy, scorer
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import SandboxEnvironmentSpec
 from inspect_flow import (
@@ -46,6 +48,7 @@ from inspect_flow.api import check, dump_spec, load_spec_data
 from inspect_scout import ScannerSpec
 from local_eval.my_scanners import keyword_scanner
 from packaging.version import Version
+from pydantic import ValidationError
 from rich.console import Console
 
 from .test_helpers.log_helpers import init_test_logs, init_test_store, verify_test_logs
@@ -1559,6 +1562,46 @@ def test_task_with_scorer_dict(tmp_path: Path) -> None:
     assert log.results and log.eval.scorers
     assert [s.name for s in log.results.scores] == ["strict", "lenient"]
     assert [s.name for s in log.eval.scorers] == ["exact", "match"]
+
+
+@dataclass
+class _MethodScorer:
+    method: str
+
+    async def __call__(self, state: TaskState, target: Target) -> Score:
+        return Score(value=1)
+
+
+@scorer(metrics=[accuracy()])
+def method_scorer() -> Scorer:
+    return _MethodScorer(method="inspect_ai/exact")
+
+
+def test_live_dataclass_scorer(tmp_path: Path) -> None:
+    result = run_eval_set(
+        spec=FlowSpec(
+            log_dir=str(tmp_path / "logs"),
+            tasks=[
+                FlowTask(
+                    name=task_file + "@noop",
+                    model="mockllm/mock-llm",
+                    scorer=method_scorer(),
+                )
+            ],
+        ),
+        base_dir=".",
+    )
+
+    assert result.success
+    log = result.logs[0]
+    assert log.results
+    assert log.results.scores[0].name == "method_scorer"
+    assert log.results.scores[0].metrics["accuracy"].value == 1
+    # the saved config must not load with another scorer
+    with pytest.raises(ValidationError, match="cannot be recreated from a dump"):
+        FlowSpec.model_validate(
+            yaml.safe_load((tmp_path / "logs" / "flow.yaml").read_text())
+        )
 
 
 def test_log_convert(tmp_path: Path) -> None:
