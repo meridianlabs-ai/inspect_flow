@@ -548,7 +548,7 @@ class DeltaLakeStore(FlowStoreInternal):
             table["log_path"].to_pylist(),
             strict=True,
         ):
-            if task_id is None or log_path is None:
+            if task_id is None or log_path is None or log_path in computed:
                 continue
             if task_id not in result:
                 result[task_id] = set()

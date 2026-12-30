@@ -275,3 +275,27 @@ def test_read_only_reads_use_one_revision(
     # The last import report is the dry run's; the racing import prints before it.
     reports = re.findall(r"Imported (\d+) new log", recording_console.export_text())
     assert reports[-1] == "1"
+
+
+def test_read_only_lookup_ignores_stale_identifier(tmp_path: Path) -> None:
+    """A path with a row lacking the identifier is matched only by its file's identifier."""
+    store = DeltaLakeStore(store_path=str(tmp_path), create=True)
+    log2_file = dir2base + "/" + log2_name
+    id1 = _file_to_log_entry(log1_path).task_identifier
+    id2 = _file_to_log_entry(log2_file).task_identifier
+
+    # Newer code imported log2 at log1's path; older code then overwrote the file
+    # with log1 and added a row without the current identifier.
+    stale = LogRecord(log_path=log1_path, task_identifier=id2).to_dict()
+    missing = LogRecord(log_path=log1_path, task_identifier="").to_dict()
+    missing[_task_id_col()] = None
+    write_deltalake(
+        store._table_path(LOGS),
+        pa.Table.from_pylist([stale, missing], schema=LogRecord.to_schema()),
+        mode="append",
+    )
+    revision = store._open_table(LOGS).version()
+
+    assert store.search_for_logs({id2}) == {}
+    assert set(store.search_for_logs({id1, id2})) == {id1}
+    assert store._open_table(LOGS).version() == revision
