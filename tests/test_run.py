@@ -1555,12 +1555,10 @@ def test_task_with_scorer_dict(tmp_path: Path) -> None:
     )
 
     assert result.success
-    results = result.logs[0].results
-    assert results
-    assert [(s.name, s.scorer) for s in results.scores] == [
-        ("strict", "exact"),
-        ("lenient", "match"),
-    ]
+    log = result.logs[0]
+    assert log.results and log.eval.scorers
+    assert [s.name for s in log.results.scores] == ["strict", "lenient"]
+    assert [s.name for s in log.eval.scorers] == ["exact", "match"]
 
 
 def test_log_convert(tmp_path: Path) -> None:
