@@ -134,6 +134,11 @@ def test_live_inspect_objects_rejected() -> None:
             "tasks[0].scorer[0]",
             "Scorer",
         ),
+        (
+            FlowSpec(tasks=[FlowTask(scorer={"accuracy": a_scorer()})]),
+            "tasks[0].scorer['accuracy']",
+            "Scorer",
+        ),
         (FlowSpec(tasks=[FlowTask(solver=a_solver())]), "tasks[0].solver", "Solver"),
         (
             FlowSpec(tasks=[FlowTask(solver=["plan", a_solver()])]),

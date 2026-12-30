@@ -1,6 +1,6 @@
 import os
 from logging import getLogger
-from typing import Any, Callable, Collection, Sequence
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 from inspect_ai import Task
 from inspect_ai._util.entrypoints import ensure_entry_points
@@ -187,6 +187,7 @@ def _collect_maybe_sequence_dependencies(
     | FlowSolver
     | FlowScorer
     | Sequence[str | FlowSolver | FlowScorer | Solver | Scorer]
+    | Mapping[str, str | FlowScorer | Scorer]
     | FlowAgent
     | Solver
     | Scorer
@@ -203,6 +204,8 @@ def _collect_maybe_sequence_dependencies(
         for s in solver:
             _collect_maybe_sequence_dependencies(s, dependencies)
         return
+    if isinstance(solver, Mapping):
+        return _collect_maybe_sequence_dependencies(list(solver.values()), dependencies)
     assert isinstance(solver, (FlowSolver, FlowScorer, FlowAgent)), (
         "validate_portable_spec should have ensured no Solver, Scorer, or Agent instances"
     )

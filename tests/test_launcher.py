@@ -338,6 +338,25 @@ def test_relative_bundle_dir(mock_venv_subprocess: MockVenvSubprocess) -> None:
     mock_venv_subprocess.popen.assert_called_once()
 
 
+def test_relative_log_convert_dir(mock_venv_subprocess: MockVenvSubprocess) -> None:
+    with patch("inspect_flow._launcher.venv._create_venv") as mock_create_venv:
+        launch(
+            spec=FlowSpec(
+                execution_type="venv",
+                log_dir="logs",
+                options=FlowOptions(log_convert=["atif"], log_convert_dir="converted"),
+            ),
+            base_dir="tests/config/",
+        )
+
+    spec = mock_call_arg(_create_venv, mock_create_venv, "spec")
+    assert spec.options
+    assert (
+        spec.options.log_convert_dir
+        == Path("tests/config/converted").resolve().as_posix()
+    )
+
+
 def test_relative_bundle_url_mappings_embed_viewer(
     recording_console: Console, tmp_path: Path
 ) -> None:

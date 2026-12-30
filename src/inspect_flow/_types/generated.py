@@ -175,13 +175,14 @@ class FlowTaskDict(TypedDict, closed=True):
     """Solver or list of solvers. Defaults to `generate()`, a normal call to the model."""
     scorer: NotRequired[
         str
-        | FlowScorer
         | Scorer
         | Sequence[str | FlowScorer | Scorer]
+        | FlowScorer
         | NotGiven
+        | Mapping[str, str | FlowScorer | Scorer]
         | None
     ]
-    """Scorer or list of scorers used to evaluate model output."""
+    """Scorer, list of scorers, or dict of scorers keyed by score name, used to evaluate model output. Scores are named for their dict key, or for their scorer when no dict is passed. A dict that is a valid `FlowScorer` (e.g. `{'name': 'match'}`) is read as a single scorer."""
     headline_metric: NotRequired[HeadlineMetric | str | NotGiven | None]
     """Which score/metric best summarises this task (e.g. for a leaderboard or log listing). A `str` names the scorer, as `"<scorer>"` or `"<scorer>.<score>"` to address one value of a scorer returning a dict of scores. Pass a `HeadlineMetric` to also name the `metric` or `reducer`. Unset fields resolve by convention, so `HeadlineMetric(metric="accuracy")` takes that metric from the first score reporting it; the default is the first metric of the first score."""
     model: NotRequired[str | FlowModel | Model | NotGiven | None]
@@ -299,12 +300,14 @@ class GenerateConfigDict(TypedDict):
 
     max_retries: NotRequired[int | None]
     """Maximum number of times to retry request, so e.g. 1 allows two attempts total (defaults to unlimited)."""
+    max_transient_retries: NotRequired[int | None]
+    """Maximum retries per request for transient failures, excluding rate limits. The overall `max_retries` limit still applies."""
     timeout: NotRequired[int | None]
     """Timeout (in seconds) for an entire request (including retries)."""
     attempt_timeout: NotRequired[int | None]
-    """Timeout (in seconds) for any given attempt (if exceeded, will abandon attempt and retry according to max_retries)."""
+    """Timeout (in seconds) for any given attempt (if exceeded, will abandon attempt and retry according to max_retries and max_transient_retries)."""
     stream_idle_timeout: NotRequired[int | None]
-    """Timeout (in seconds) on silence within a streaming response — if a streaming attempt delivers no chunk for this long, the attempt is abandoned and retried according to max_retries. Setting it requests streaming (like on_stream); it has no effect on calls that do not stream."""
+    """Timeout (in seconds) on silence within a streaming response — if a streaming attempt delivers no chunk for this long, the attempt is abandoned and retried according to max_retries and max_transient_retries. Setting it requests streaming (like on_stream); it has no effect on calls that do not stream."""
     max_connections: NotRequired[int | None]
     """Maximum number of concurrent connections to Model API (default is model specific)."""
     adaptive_connections: NotRequired[bool | int | AdaptiveConcurrency | None]
@@ -374,7 +377,7 @@ class GenerateConfigDict(TypedDict):
     extra_headers: NotRequired[Mapping[str, str] | None]
     """Extra headers to be sent with requests. Not supported for AzureAI, Bedrock, and Grok."""
     extra_body: NotRequired[Mapping[str, Any] | None]
-    """Extra body to be sent with requests to OpenAI compatible servers. OpenAI, vLLM, and SGLang only."""
+    """Extra body to be sent with requests. Supported by Google, OpenAI, vLLM, SGLang, and compatible servers."""
     modalities: NotRequired[Sequence[Literal["image"] | ImageOutput] | None]
     """Additional output modalities to enable beyond text (e.g. ["image"]). OpenAI and Google only."""
     cache: NotRequired[bool | CachePolicy | None]
@@ -452,4 +455,4 @@ class GenerateConfigMatrixDict(TypedDict):
     response_schema: NotRequired[Sequence[ResponseSchema | None] | None]
     """Request a response format as JSONSchema (output should still be validated). OpenAI, Google, Mistral, vLLM, and SGLang only."""
     extra_body: NotRequired[Sequence[Mapping[str, Any] | None] | None]
-    """Extra body to be sent with requests to OpenAI compatible servers. OpenAI, vLLM, and SGLang only."""
+    """Extra body to be sent with requests. Supported by Google, OpenAI, vLLM, SGLang, and compatible servers."""

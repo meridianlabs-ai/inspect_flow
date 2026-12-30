@@ -11,7 +11,7 @@ from inspect_flow import (
 )
 from inspect_flow._config.write import config_to_yaml
 from inspect_flow._types.factories import tasks_matrix
-from inspect_flow._types.flow_types import FlowAgent, not_given
+from inspect_flow._types.flow_types import FlowAgent, FlowScorer, not_given
 from inspect_flow._util.pydantic_util import model_dump
 from pydantic_core import to_jsonable_python
 
@@ -114,6 +114,26 @@ def test_agent_from_yaml():
     assert isinstance(spec2.tasks[0], FlowTask)
     assert isinstance(spec2.tasks[0].solver, FlowAgent)
     assert spec2 == spec
+
+
+def test_scorer_dict_from_yaml():
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="module/task",
+                scorer={"strict": "exact", "name": FlowScorer(name="match")},
+            )
+        ]
+    )
+    spec2 = FlowSpec.model_validate(yaml.safe_load(config_to_yaml(spec)))
+    assert spec2 == spec
+
+
+def test_scorer_dict_with_flow_scorer_fields_is_one_scorer():
+    task = FlowTask.model_validate({"scorer": {"name": "match"}})
+    assert task.scorer == FlowScorer(name="match")
+    task = FlowTask.model_validate({"scorer": model_dump(not_given)})
+    assert task.scorer == not_given
 
 
 def test_task_none_model_name():

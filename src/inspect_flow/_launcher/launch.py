@@ -44,6 +44,11 @@ def _prepare_launch_spec(spec: FlowSpec, base_dir: str) -> None:
             for k, v in spec.options.bundle_url_mappings.items()
         }
 
+    if spec.options and spec.options.log_convert_dir:
+        spec.options.log_convert_dir = absolute_path_relative_to(
+            spec.options.log_convert_dir, base_dir=base_dir
+        )
+
     if spec.options and isinstance(spec.options.scanner, str):
         scanner_path = absolute_path_relative_to(
             spec.options.scanner, base_dir=base_dir
