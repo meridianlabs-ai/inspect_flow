@@ -566,7 +566,11 @@ class DeltaLakeStore(FlowStoreInternal):
     def _set_task_identifiers(self) -> None:
         """Find logs with missing task_identifier and compute it from the log header."""
         dt = self._ensure_task_id_col()
-        logs_to_update = self._compute_task_identifiers(dt)
+        logs_to_update = {
+            path: task_id
+            for path, task_id in self._compute_task_identifiers(dt).items()
+            if task_id
+        }
         if not logs_to_update:
             return
 
@@ -584,7 +588,7 @@ class DeltaLakeStore(FlowStoreInternal):
             target_alias="target",
         ).when_matched_update({_task_id_col(): f"source.{_task_id_col()}"}).execute()
 
-    def _compute_task_identifiers(self, dt: DeltaTable) -> dict[str, str]:
+    def _compute_task_identifiers(self, dt: DeltaTable) -> dict[str, str | None]:
         table = dt.to_pyarrow_table()
         log_paths = table["log_path"].to_pylist()
         task_ids = (
@@ -603,7 +607,7 @@ class DeltaLakeStore(FlowStoreInternal):
             return {}
 
         flow_print("\nComputing store task identifiers")
-        logs_to_update: dict[str, str] = {}
+        logs_to_update: dict[str, str | None] = dict.fromkeys(log_paths_to_update)
         with Progress(
             SpinnerColumn(),
             TextColumn("[progress.description]{task.description}"),

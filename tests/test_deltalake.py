@@ -10,6 +10,7 @@ from inspect_flow._store.deltalake import (
     LOGS,
     TABLES,
     DeltaLakeStore,
+    LogEntry,
     LogRecord,
     TableDef,
     _check_table_description,
@@ -251,7 +252,7 @@ def test_read_only_reads_use_one_revision(
     compute = DeltaLakeStore._compute_task_identifiers
 
     def race(store_path: str) -> None:
-        def racing(self: DeltaLakeStore, dt: DeltaTable) -> dict[str, str]:
+        def racing(self: DeltaLakeStore, dt: DeltaTable) -> dict[str, str | None]:
             result = compute(self, dt)
             monkeypatch.setattr(DeltaLakeStore, "_compute_task_identifiers", compute)
             other = DeltaLakeStore(store_path=store_path)
@@ -277,7 +278,9 @@ def test_read_only_reads_use_one_revision(
     assert reports[-1] == "1"
 
 
-def test_read_only_lookup_ignores_stale_identifier(tmp_path: Path) -> None:
+def test_read_only_lookup_ignores_stale_identifier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A path with a row lacking the identifier is matched only by its file's identifier."""
     store = DeltaLakeStore(store_path=str(tmp_path), create=True)
     log2_file = dir2base + "/" + log2_name
@@ -298,4 +301,12 @@ def test_read_only_lookup_ignores_stale_identifier(tmp_path: Path) -> None:
 
     assert store.search_for_logs({id2}) == {}
     assert set(store.search_for_logs({id1, id2})) == {id1}
+    assert store._open_table(LOGS).version() == revision
+
+    # The stale identifier is not matched when the file's header cannot be read.
+    def unreadable(log_file: str) -> LogEntry:
+        raise OSError(f"cannot read {log_file}")
+
+    monkeypatch.setattr("inspect_flow._store.deltalake._file_to_log_entry", unreadable)
+    assert store.search_for_logs({id2}) == {}
     assert store._open_table(LOGS).version() == revision
