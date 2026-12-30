@@ -520,16 +520,14 @@ class DeltaLakeStore(FlowStoreInternal):
     def _get_logs(self, task_ids: set[str], write: bool = True) -> dict[str, set[str]]:
         if write:
             self._set_task_identifiers()
-            computed = {}
-        else:
-            computed = self._compute_task_identifiers(self._open_table(LOGS))
+        dt = self._open_table(LOGS)
+        computed = {} if write else self._compute_task_identifiers(dt)
 
         result: dict[str, set[str]] = {}
         for log_path, task_id in computed.items():
             if task_id in task_ids:
                 result.setdefault(task_id, set()).add(log_path)
 
-        dt = self._open_table(LOGS)
         if _task_id_col() not in [f.name for f in dt.schema().fields]:
             return result
         # deltalake 1.6 writes string columns as parquet `string_view`, and

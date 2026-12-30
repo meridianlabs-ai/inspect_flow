@@ -1,9 +1,10 @@
 import json
+import re
 from pathlib import Path
 
 import pyarrow as pa
 import pytest
-from deltalake import write_deltalake
+from deltalake import DeltaTable, write_deltalake
 from inspect_ai._util.file import to_uri
 from inspect_flow._store.deltalake import (
     LOGS,
@@ -26,6 +27,7 @@ dir1 = "file://" + dir1base
 dir2 = "file://" + dir2base
 log1_name = "2025-12-11T18-00-43+00-00_gpqa-diamond_NL3aygdanSgqAJfzoMFuH6.eval"
 log1_path = dir1 + "/" + log1_name
+log2_name = "2026-01-09T18-27-59+00-00_mmlu-0-shot_AaMwC64MK8EccYgfhUqy3n.eval"
 
 
 def test_version_maintained(tmp_path: Path) -> None:
@@ -168,7 +170,6 @@ def test_task_identifier_version_bump(
     assert migrated_ids[log1_path][1] == entry.task_identifier
 
     # Logs appended under the bumped version are found.
-    log2_name = "2026-01-09T18-27-59+00-00_mmlu-0-shot_AaMwC64MK8EccYgfhUqy3n.eval"
     log2_path = dir2 + "/" + log2_name
     entry2 = _file_to_log_entry(log2_path)
     logs2 = store.search_for_logs({entry2.task_identifier})
@@ -230,3 +231,47 @@ class TestCheckTableDescription:
         # Opening with current (lower) code version should fail
         with pytest.raises(ValueError, match="upgrade required"):
             DeltaLakeStore(store_path=str(tmp_path))
+
+
+def test_read_only_reads_use_one_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recording_console: Console
+) -> None:
+    """Read-only lookups that race a concurrent remove and import see one revision."""
+    version = "inspect_flow._store.deltalake.TASK_IDENTIFIER_VERSION"
+    log2_file = dir2base + "/" + log2_name
+
+    # Two stores holding log1 under an older identifier version.
+    monkeypatch.setattr(version, 1)
+    stores = [str(tmp_path / name) for name in ("lookup", "import")]
+    for store_path in stores:
+        DeltaLakeStore(store_path=store_path, create=True).import_log_path(log1_path)
+    monkeypatch.setattr(version, 2)
+
+    # After the first read, another process replaces log1 with log2.
+    compute = DeltaLakeStore._compute_task_identifiers
+
+    def race(store_path: str) -> None:
+        def racing(self: DeltaLakeStore, dt: DeltaTable) -> dict[str, str]:
+            result = compute(self, dt)
+            monkeypatch.setattr(DeltaLakeStore, "_compute_task_identifiers", compute)
+            other = DeltaLakeStore(store_path=store_path)
+            other.remove_log_prefix(log1_path)
+            other.import_log_path(log2_file)
+            return result
+
+        monkeypatch.setattr(DeltaLakeStore, "_compute_task_identifiers", racing)
+
+    id1 = _file_to_log_entry(log1_path).task_identifier
+    id2 = _file_to_log_entry(log2_file).task_identifier
+
+    race(stores[0])
+    logs = DeltaLakeStore(store_path=stores[0]).search_for_logs({id1, id2})
+    assert set(logs) == {id1}
+
+    race(stores[1])
+    DeltaLakeStore(store_path=stores[1]).import_log_path(
+        [log1_path, log2_file], dry_run=True
+    )
+    # The last import report is the dry run's; the racing import prints before it.
+    reports = re.findall(r"Imported (\d+) new log", recording_console.export_text())
+    assert reports[-1] == "1"
