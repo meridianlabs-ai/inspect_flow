@@ -6,12 +6,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import boto3
 import pytest
 from botocore.client import BaseClient
 from deltalake.exceptions import DeltaError
 from inspect_flow._store import deltalake
 from inspect_flow.api import FlowStore, store_get
 from s3fs import S3FileSystem
+
+from tests.conftest import MotoServer
 
 parent = str(Path.cwd() / "tests/test_logs")
 dir1base = str(Path.cwd() / "tests/test_logs/logs1")
@@ -176,8 +179,10 @@ def public_s3_store(
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("AWS_SKIP_SIGNATURE", "true")
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "missing"))
-    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "missing"))
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    config = tmp_path / "aws_config"
+    config.write_text("[default]\ncredential_process = /missing/helper\n")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
     # s3fs caches clients, and a cached client would keep the old credentials
     S3FileSystem.clear_instance_cache()
     yield store
@@ -186,6 +191,37 @@ def public_s3_store(
 
 def test_store_reopen_s3_unsigned(public_s3_store: str) -> None:
     assert len(store_get(public_s3_store, create=False).get_logs()) == 2
+
+
+def test_store_s3_unsigned_damaged(public_s3_store: str, mock_s3: BaseClient) -> None:
+    mock_s3.put_object(
+        Bucket="test-bucket",
+        Key="store/flow_store/_table_logs/_delta_log/00000000000000000001.json",
+        Body=b"{",
+    )
+    with pytest.raises(DeltaError):
+        store_get(public_s3_store, create=False)
+
+
+def test_store_s3_damaged_other_endpoint(
+    mock_s3: BaseClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_get("s3://test-bucket/store").import_log_path(dir1)
+    server_b = MotoServer()
+    try:
+        monkeypatch.setenv("AWS_ENDPOINT_URL", server_b.url)
+        client_b = boto3.client("s3")
+        client_b.create_bucket(Bucket="bucket-b")
+        client_b.put_object(
+            Bucket="bucket-b",
+            Key="store/flow_store/_table_logs/_delta_log/00000000000000000000.json",
+            Body=b"{",
+        )
+        with pytest.raises(DeltaError):
+            store_get("s3://bucket-b/store")
+    finally:
+        server_b.stop()
+    assert "bucket-b" not in [b["Name"] for b in mock_s3.list_buckets()["Buckets"]]
 
 
 def test_store_s3_delta_error_unchecked_bucket(public_s3_store: str) -> None:

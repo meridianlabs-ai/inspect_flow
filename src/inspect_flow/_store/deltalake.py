@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any, NamedTuple, Sequence
 from urllib.parse import urlparse
 
+import boto3
 import pyarrow as pa
 import pyarrow.compute as pc
+from botocore.exceptions import ClientError
 from deltalake import DeltaTable, Field, write_deltalake
 from deltalake.exceptions import DeltaError, TableNotFoundError
 from deltalake.schema import PrimitiveType
@@ -303,13 +305,14 @@ class DeltaLakeStore(FlowStoreInternal):
 
     def _bucket_missing(self) -> bool:
         bucket, _, _ = self._fs.fs.split_path(self._store_path)
+        endpoint = (self._storage_options or {}).get("AWS_ENDPOINT_URL")
         try:
-            self._fs.fs.info(bucket)
+            boto3.client("s3", endpoint_url=endpoint).head_bucket(Bucket=bucket)
             return False
-        except FileNotFoundError:
-            return True
+        except ClientError as e:
+            return e.response["ResponseMetadata"]["HTTPStatusCode"] == 404
         except Exception:
-            # a bucket we cannot check (403, no credentials) is not a missing one
+            # a bucket we cannot check (no credentials, local failure) is not a missing one
             return False
 
     def _init_table(self, table: TableDef, create: bool) -> bool:
