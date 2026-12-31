@@ -1,8 +1,9 @@
+import os
 from logging import getLogger
 from typing import Any, NamedTuple
 
 from inspect_ai._util.error import PrerequisiteError
-from inspect_ai._util.file import filesystem
+from inspect_ai._util.file import absolute_file_path, filesystem, url_protocol
 
 from inspect_flow._launcher.inproc import (
     inproc_check,
@@ -43,6 +44,15 @@ def _prepare_launch_spec(spec: FlowSpec, base_dir: str) -> None:
             absolute_path_relative_to(k, base_dir=base_dir): v
             for k, v in spec.options.bundle_url_mappings.items()
         }
+
+    if spec.options and spec.options.log_convert_dir:
+        convert_dir = spec.options.log_convert_dir
+        if not url_protocol(convert_dir):
+            convert_dir = os.path.join(base_dir, convert_dir)
+        # Leave a URL unopened: Inspect only warns if its filesystem is unavailable
+        if not url_protocol(convert_dir):
+            convert_dir = absolute_file_path(convert_dir)
+        spec.options.log_convert_dir = convert_dir
 
     if spec.options and isinstance(spec.options.scanner, str):
         scanner_path = absolute_path_relative_to(

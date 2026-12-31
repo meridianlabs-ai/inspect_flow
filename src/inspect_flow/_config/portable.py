@@ -13,6 +13,7 @@ from inspect_flow._util.not_given import is_set
 from inspect_flow._util.pydantic_util import (
     MODEL_DUMP_ARGS,
     REDACTED_CREDENTIALS_MESSAGE,
+    dumps_as_fields,
     model_dump,
     redacted_credential_path,
     serialize_fallback,
@@ -164,7 +165,7 @@ def validate_portable_spec(spec: FlowSpec) -> None:
             problem for each one.
     """
     violations: list[SpecViolation] = []
-    _walk_early_stopping(spec, "", violations)
+    _walk_tasks(spec, "", violations)
     _walk(spec, "", violations)
     if not violations:
         # check what the venv child receives: the dump, once it is known to work
@@ -174,33 +175,39 @@ def validate_portable_spec(spec: FlowSpec) -> None:
         raise SpecNotPortableError(violations)
 
 
-def _walk_early_stopping(
+def _walk_tasks(
     value: Any,
     path: str,
     violations: list[SpecViolation],
     seen: frozenset[int] = frozenset(),
     depth: int = 0,
 ) -> None:
-    """Report every set `early_stopping`, wherever a FlowTask appears.
+    """Report every set `early_stopping` and natively dumped live scorer.
 
-    This needs its own pass because the rule is invisible to the dump: an
-    `EarlyStopping` implementation that pydantic serializes natively (a
-    dataclass or BaseModel) reloads as a plain dict, silently losing the
-    protocol, so `_walk` would prune the subtree as clean.
+    This needs its own pass because these rules are invisible to the dump: an
+    `EarlyStopping` or `Scorer` implementation that pydantic serializes
+    natively (a dataclass or BaseModel) dumps without reaching the fallback,
+    so `_walk` would prune the subtree as clean.
     """
     # This pass cannot prune, so it needs the same cycle guard `_walk` carries:
     # the depth limit bounds depth, not breadth, and a cycle whose container has
     # two or more branches re-enters itself from each one.
     if depth > _MAX_DEPTH or id(value) in seen:
         return
-    if isinstance(value, FlowTask) and is_set(value.early_stopping):
-        violations.append(
-            SpecViolation(f"{path}.early_stopping".lstrip("."), _EARLY_STOPPING_MESSAGE)
+    if isinstance(value, FlowTask):
+        if is_set(value.early_stopping):
+            violations.append(
+                SpecViolation(
+                    f"{path}.early_stopping".lstrip("."), _EARLY_STOPPING_MESSAGE
+                )
+            )
+        violations.extend(
+            SpecViolation(f"{path}.scorer{segment}".lstrip("."), _SCORER_MESSAGE)
+            for segment, scorer in [("", value.scorer), *_children(value.scorer)]
+            if dumps_as_fields(scorer)
         )
     for segment, child in _children(value):
-        _walk_early_stopping(
-            child, path + segment, violations, seen | {id(value)}, depth + 1
-        )
+        _walk_tasks(child, path + segment, violations, seen | {id(value)}, depth + 1)
 
 
 def _offenders(value: Any, *, reinflated: bool, resolving: bool) -> list[Any]:
@@ -230,7 +237,7 @@ def _offenders(value: Any, *, reinflated: bool, resolving: bool) -> list[Any]:
         if isinstance(value, BaseModel):
             args = {**MODEL_DUMP_ARGS, "fallback": record}
             if isinstance(value, FlowTask):
-                # Owned by _walk_early_stopping; including it here would report
+                # Owned by _walk_tasks; including it here would report
                 # the same stopper twice.
                 args["exclude"] = {"early_stopping"}
             value.model_dump(**args)
@@ -265,7 +272,7 @@ def _children(value: Any) -> list[tuple[str, Any]]:
         # not serialized, so it cannot carry a value across the boundary.
         names = value.model_fields_set
         if isinstance(value, FlowTask):
-            # _walk_early_stopping owns this field; descending would report a
+            # _walk_tasks owns this field; descending would report a
             # live stopper a second time.
             names = names - {"early_stopping"}
         # Declaration order first, then any extra fields, so that sibling

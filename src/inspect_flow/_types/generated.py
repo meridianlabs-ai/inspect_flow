@@ -175,13 +175,14 @@ class FlowTaskDict(TypedDict, closed=True):
     """Solver or list of solvers. Defaults to `generate()`, a normal call to the model."""
     scorer: NotRequired[
         str
-        | FlowScorer
         | Scorer
         | Sequence[str | FlowScorer | Scorer]
+        | FlowScorer
         | NotGiven
+        | Mapping[str, str | FlowScorer | Scorer]
         | None
     ]
-    """Scorer or list of scorers used to evaluate model output."""
+    """Scorer, list of scorers, or dict of scorers keyed by score name, used to evaluate model output. Scores are named for their dict key, or for their scorer when no dict is passed. A dict that is a valid `FlowScorer` (e.g. `{'name': 'match'}`) is read as a single scorer."""
     headline_metric: NotRequired[HeadlineMetric | str | NotGiven | None]
     """Which score/metric best summarises this task (e.g. for a leaderboard or log listing). A `str` names the scorer, as `"<scorer>"` or `"<scorer>.<score>"` to address one value of a scorer returning a dict of scores. Pass a `HeadlineMetric` to also name the `metric` or `reducer`. Unset fields resolve by convention, so `HeadlineMetric(metric="accuracy")` takes that metric from the first score reporting it; the default is the first metric of the first score."""
     model: NotRequired[str | FlowModel | Model | NotGiven | None]

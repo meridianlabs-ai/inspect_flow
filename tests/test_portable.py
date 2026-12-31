@@ -13,7 +13,8 @@ from inspect_ai._util.error import PrerequisiteError
 from inspect_ai.dataset import Sample
 from inspect_ai.log import EvalLog, EvalSpec
 from inspect_ai.model import GenerateConfig, get_model
-from inspect_ai.scorer import SampleScore
+from inspect_ai.scorer import SampleScore, Score, Scorer, Target, accuracy, scorer
+from inspect_ai.solver import TaskState
 from inspect_ai.util import EarlyStop, EarlyStopping
 from inspect_flow import (
     FlowAgent,
@@ -35,6 +36,7 @@ from inspect_flow._runner.instantiate import instantiate_tasks
 from inspect_flow.api import (
     SpecNotPortableError,
     SpecViolation,
+    dump_spec,
     validate_portable_spec,
 )
 from inspect_scout import ScannerSpec
@@ -94,6 +96,31 @@ class _ModelStopper(_StopperBase, BaseModel):
     threshold: float = 0.5
 
 
+@dataclass
+class _DataclassScorer:
+    name: str
+
+    async def __call__(self, state: TaskState, target: Target) -> Score:
+        return Score(value=1)
+
+
+class _ModelScorer(BaseModel):
+    name: str
+
+    async def __call__(self, state: TaskState, target: Target) -> Score:
+        return Score(value=1)
+
+
+@scorer(metrics=[accuracy()])
+def _dataclass_scorer() -> Scorer:
+    return _DataclassScorer(name="exact")
+
+
+@scorer(metrics=[accuracy()])
+def _model_scorer() -> Scorer:
+    return _ModelScorer(name="exact")
+
+
 class _LiveEarlyStopping:
     async def start_task(
         self, task: EvalSpec, samples: list[Sample], epochs: int
@@ -132,6 +159,11 @@ def test_live_inspect_objects_rejected() -> None:
         (
             FlowSpec(tasks=[FlowTask(scorer=[a_scorer()])]),
             "tasks[0].scorer[0]",
+            "Scorer",
+        ),
+        (
+            FlowSpec(tasks=[FlowTask(scorer={"accuracy": a_scorer()})]),
+            "tasks[0].scorer['accuracy']",
             "Scorer",
         ),
         (FlowSpec(tasks=[FlowTask(solver=a_solver())]), "tasks[0].solver", "Solver"),
@@ -913,6 +945,24 @@ def test_rejected_specs_do_not_survive_the_real_boundary() -> None:
         original, restored = offending(spec), offending(_reload(spec))
         assert type(original) is not type(restored)
         assert original != restored
+
+
+@pytest.mark.parametrize("live", [_dataclass_scorer(), _model_scorer()])
+def test_scorer_with_fields_is_not_dumped_as_another_scorer(live: Scorer) -> None:
+    # Pydantic would dump these scorers as {"name": "exact"}, which loads as the
+    # built-in scorer of that name.
+    for value, path in [
+        (live, "tasks[0].scorer"),
+        ([live], "tasks[0].scorer[0]"),
+        ({"accuracy": live}, "tasks[0].scorer['accuracy']"),
+    ]:
+        spec = FlowSpec(tasks=[FlowTask(name="t", scorer=value)])
+        assert _paths(spec) == [path]
+        assert "already-instantiated Scorer object" in _first_message(spec)
+        with pytest.raises(ValidationError):
+            _reload(spec)
+        with pytest.raises(ValueError, match="cannot be reconstructed"):
+            dump_spec(spec)
 
 
 def test_unregistered_factory_does_not_survive_the_real_boundary() -> None:

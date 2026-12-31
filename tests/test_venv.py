@@ -486,6 +486,22 @@ def test_auto_dependency_list_valued_model_role() -> None:
     ]
 
 
+def test_auto_dependency_scorer_dict() -> None:
+    spec = FlowSpec(
+        tasks=[
+            FlowTask(
+                name="local_eval/noop",
+                model="mockllm/model",
+                scorer={"strict": "inspect_evals/a", "lenient": "exact"},
+            )
+        ]
+    )
+    assert collect_auto_dependencies(spec) == [
+        get_pip_string("local_eval"),
+        "inspect_evals",
+    ]
+
+
 def test_779_auto_dependency_inline_scanner_models() -> None:
     # options.scanner runs inside the venv, so its model and role providers
     # must be installed alongside the task providers

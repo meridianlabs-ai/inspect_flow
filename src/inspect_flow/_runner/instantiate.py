@@ -1,7 +1,7 @@
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from typing import Any, Callable, NamedTuple, Sequence, TypeAlias, TypeVar
+from typing import Any, Callable, Mapping, NamedTuple, Sequence, TypeAlias, TypeVar
 
 from inspect_ai import Epochs, Task, task_with
 from inspect_ai._eval.loader import load_tasks, scorer_from_spec
@@ -314,9 +314,10 @@ def _create_scorer(
     | FlowScorer
     | Scorer
     | Sequence[str | FlowScorer | Scorer]
+    | Mapping[str, str | FlowScorer | Scorer]
     | None
     | NotGiven,
-) -> Scorer | Sequence[Scorer] | None | InspectNotGiven:
+) -> Scorer | Sequence[Scorer] | Mapping[str, Scorer] | None | InspectNotGiven:
     if isinstance(scorer, NotGiven):
         return NOT_GIVEN
     if scorer is None:
@@ -325,6 +326,8 @@ def _create_scorer(
         return scorer
     if isinstance(scorer, str | FlowScorer):
         return _create_single_scorer(task, scorer)
+    if isinstance(scorer, Mapping):
+        return {name: _create_single_scorer(task, s) for name, s in scorer.items()}
     return [_create_single_scorer(task, single_solver) for single_solver in scorer]
 
 

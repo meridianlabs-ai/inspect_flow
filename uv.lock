@@ -1877,7 +1877,7 @@ requires-dist = [
     { name = "flask", marker = "extra == 'dev'" },
     { name = "flask-cors", marker = "extra == 'dev'" },
     { name = "griffe", specifier = ">=1.0.0" },
-    { name = "inspect-ai", specifier = ">=0.3.296" },
+    { name = "inspect-ai", specifier = ">=0.3.299" },
     { name = "inspect-scout", specifier = ">=0.4.41" },
     { name = "jupyter", marker = "extra == 'doc'" },
     { name = "markdown", marker = "extra == 'doc'" },

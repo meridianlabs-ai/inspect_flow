@@ -2,6 +2,7 @@ import json
 import logging
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -14,8 +15,10 @@ from inspect_ai._util.error import PrerequisiteError
 from inspect_ai._util.logger import LogHandler, LogHandlerVar, _logHandler
 from inspect_ai.agent import Agent
 from inspect_ai.approval._policy import ApprovalPolicyConfig, ApproverPolicyConfig
+from inspect_ai.log import EEEOptions
 from inspect_ai.model import GenerateConfig, Model, ModelName, ModelOutput
 from inspect_ai.review._policy import ReviewerPolicyConfig, ReviewPolicyConfig
+from inspect_ai.scorer import Score, Scorer, Target, accuracy, scorer
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import SandboxEnvironmentSpec
 from inspect_flow import (
@@ -45,6 +48,7 @@ from inspect_flow.api import check, dump_spec, load_spec_data
 from inspect_scout import ScannerSpec
 from local_eval.my_scanners import keyword_scanner
 from packaging.version import Version
+from pydantic import ValidationError
 from rich.console import Console
 
 from .test_helpers.log_helpers import init_test_logs, init_test_store, verify_test_logs
@@ -1253,6 +1257,8 @@ def test_eval_set_args(mock_eval_set: MagicMock) -> None:
             log_refusals=True,
             log_buffer=2048,
             log_shared=15,
+            log_convert=["atif"],
+            log_convert_dir="logs/convert_test",
             bundle_dir="logs/bundle_test",
             bundle_overwrite=True,
             log_dir_allow_dirty=True,
@@ -1315,6 +1321,8 @@ def test_eval_set_args(mock_eval_set: MagicMock) -> None:
     assert call_args.kwargs["log_refusals"] == spec.options.log_refusals
     assert call_args.kwargs["log_buffer"] == spec.options.log_buffer
     assert call_args.kwargs["log_shared"] == spec.options.log_shared
+    assert call_args.kwargs["log_convert"] == spec.options.log_convert
+    assert call_args.kwargs["log_convert_dir"] == spec.options.log_convert_dir
     assert call_args.kwargs["bundle_dir"] == spec.options.bundle_dir
     assert call_args.kwargs["bundle_overwrite"] == spec.options.bundle_overwrite
     assert call_args.kwargs["log_dir_allow_dirty"] == spec.options.log_dir_allow_dirty
@@ -1527,6 +1535,106 @@ async def test_task_with_scorer_list(mock_eval_set: MagicMock) -> None:
     assert len(tasks_arg) == 1
     scorers = tasks_arg[0].scorer
     assert len(scorers) == 2
+
+
+def test_task_with_scorer_dict(tmp_path: Path) -> None:
+    result = run_eval_set(
+        spec=FlowSpec(
+            log_dir=str(tmp_path / "logs"),
+            tasks=[
+                FlowTask(
+                    name=task_file + "@noop",
+                    model="mockllm/mock-llm",
+                    scorer={
+                        "strict": "inspect_ai/exact",
+                        "lenient": FlowScorer(
+                            name="inspect_ai/match", args={"location": "any"}
+                        ),
+                    },
+                )
+            ],
+        ),
+        base_dir=".",
+    )
+
+    assert result.success
+    log = result.logs[0]
+    assert log.results and log.eval.scorers
+    assert [s.name for s in log.results.scores] == ["strict", "lenient"]
+    assert [s.name for s in log.eval.scorers] == ["exact", "match"]
+
+
+@dataclass
+class _MethodScorer:
+    method: str
+
+    async def __call__(self, state: TaskState, target: Target) -> Score:
+        return Score(value=1)
+
+
+@scorer(metrics=[accuracy()])
+def method_scorer() -> Scorer:
+    return _MethodScorer(method="inspect_ai/exact")
+
+
+def test_live_dataclass_scorer(tmp_path: Path) -> None:
+    result = run_eval_set(
+        spec=FlowSpec(
+            log_dir=str(tmp_path / "logs"),
+            tasks=[
+                FlowTask(
+                    name=task_file + "@noop",
+                    model="mockllm/mock-llm",
+                    scorer=method_scorer(),
+                )
+            ],
+        ),
+        base_dir=".",
+    )
+
+    assert result.success
+    log = result.logs[0]
+    assert log.results
+    assert log.results.scores[0].name == "method_scorer"
+    assert log.results.scores[0].metrics["accuracy"].value == 1
+    # the saved config must not load with another scorer
+    with pytest.raises(ValidationError, match="cannot be recreated from a dump"):
+        FlowSpec.model_validate(
+            yaml.safe_load((tmp_path / "logs" / "flow.yaml").read_text())
+        )
+
+
+def test_log_convert(tmp_path: Path) -> None:
+    convert_dir = tmp_path / "converted"
+    result = run_eval_set(
+        spec=FlowSpec(
+            log_dir=str(tmp_path / "logs"),
+            options=FlowOptions(
+                log_convert=[
+                    "atif",
+                    EEEOptions(
+                        organization_name="Test Org",
+                        evaluator_relationship="other",
+                        model_developer="Test Developer",
+                    ),
+                ],
+                log_convert_dir=str(convert_dir),
+            ),
+            tasks=[
+                FlowTask(
+                    name=task_file + "@noop",
+                    model="mockllm/mock-llm",
+                    scorer="inspect_ai/exact",
+                )
+            ],
+        ),
+        base_dir=".",
+    )
+
+    assert result.success
+    converted = [json.loads(p.read_text()) for p in convert_dir.rglob("*.json")]
+    assert sum("evaluation_results" in c for c in converted) == 1  # EEE, per task
+    assert sum("steps" in c for c in converted) == 2  # ATIF, per sample
 
 
 def test_no_log_dir() -> None:

@@ -1,4 +1,5 @@
 from collections.abc import Callable, Mapping
+from dataclasses import is_dataclass
 from typing import Any
 
 from inspect_ai._util.redact import (
@@ -48,6 +49,15 @@ def serializes_to_registry_dict(obj: Any) -> bool:
     through `registry_kwargs`; elsewhere it reloads as a plain dict.
     """
     return isinstance(registry_value(obj), dict)
+
+
+def dumps_as_fields(obj: Any) -> bool:
+    """Whether Pydantic dumps a live Inspect object as its own fields.
+
+    Such an object never reaches the dump fallback, so its dump does not say
+    that it was a live object.
+    """
+    return is_registry_object(obj) and (is_dataclass(obj) or isinstance(obj, BaseModel))
 
 
 def survives_round_trip(obj: Any) -> bool:

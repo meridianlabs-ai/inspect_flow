@@ -4,14 +4,16 @@ import subprocess
 from pathlib import Path
 from unittest.mock import DEFAULT, MagicMock, patch
 
+import fsspec
 import pytest
 from botocore.client import BaseClient
 from click.testing import CliRunner
+from fsspec.registry import known_implementations
 from inspect_ai import Task
 from inspect_ai._util.error import PrerequisiteError
 from inspect_ai.model import GenerateConfig
 from inspect_flow import FlowSpec
-from inspect_flow._api.api import init, load_spec, run
+from inspect_flow._api.api import RunResult, init, load_spec, run
 from inspect_flow._config.load import ConfigOptions, int_load_spec
 from inspect_flow._config.write import write_config_file
 from inspect_flow._display.display import DEFAULT_DISPLAY_TYPE
@@ -336,6 +338,79 @@ def test_relative_bundle_dir(mock_venv_subprocess: MockVenvSubprocess) -> None:
     assert spec.options.bundle_url_mappings
     assert absolute_path in spec.options.bundle_url_mappings
     mock_venv_subprocess.popen.assert_called_once()
+
+
+def test_relative_log_convert_dir(mock_venv_subprocess: MockVenvSubprocess) -> None:
+    with patch("inspect_flow._launcher.venv._create_venv") as mock_create_venv:
+        launch(
+            spec=FlowSpec(
+                execution_type="venv",
+                log_dir="logs",
+                options=FlowOptions(log_convert=["atif"], log_convert_dir="converted"),
+            ),
+            base_dir="tests/config/",
+        )
+
+    spec = mock_call_arg(_create_venv, mock_create_venv, "spec")
+    assert spec.options
+    assert (
+        spec.options.log_convert_dir
+        == Path("tests/config/converted").resolve().as_posix()
+    )
+
+
+@pytest.mark.parametrize(
+    ("base_dir", "convert_dir", "expected"),
+    [
+        ("memory://data/cfg", "converted", "memory://data/cfg/converted"),
+        (".", "memory://data/out", "memory://data/out"),
+        (".", "memory://", "memory://"),
+    ],
+)
+def test_remote_log_convert_dir(
+    tmp_path: Path, base_dir: str, convert_dir: str, expected: str
+) -> None:
+    fs = fsspec.filesystem("memory")
+    try:
+        result = _run_with_log_convert(tmp_path, convert_dir, base_dir)
+        assert result.success
+        assert len(fs.find(expected)) == 2  # per sample
+    finally:
+        fs.store.clear()
+        fs.pseudo_dirs[:] = [""]
+
+
+def test_unavailable_log_convert_dir_keeps_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setitem(
+        known_implementations,
+        "missingfs",
+        {"class": "missing_fsspec_package.MissingFS", "err": "Install missingfs"},
+    )
+    result = _run_with_log_convert(tmp_path, "missingfs://bucket/out", ".")
+
+    assert result.success
+    assert result.logs[0].status == "success"
+    assert "Install missingfs" in caplog.text
+
+
+def _run_with_log_convert(tmp_path: Path, convert_dir: str, base_dir: str) -> RunResult:
+    return run(
+        FlowSpec(
+            log_dir=str(tmp_path / "logs"),
+            store=None,
+            options=FlowOptions(log_convert=["atif"], log_convert_dir=convert_dir),
+            tasks=[
+                FlowTask(
+                    name=str(Path(_TASK).resolve()),
+                    model="mockllm/mock-llm",
+                    scorer="inspect_ai/exact",
+                )
+            ],
+        ),
+        base_dir=base_dir,
+    )
 
 
 def test_relative_bundle_url_mappings_embed_viewer(

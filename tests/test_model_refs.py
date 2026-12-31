@@ -1051,6 +1051,8 @@ def test_spec_fields_are_classified_for_models() -> None:
         "incomplete_max",
         "limit",
         "log_buffer",
+        "log_convert",
+        "log_convert_dir",
         "log_dir_allow_dirty",
         "log_format",
         "log_images",
