@@ -445,7 +445,7 @@ class DeltaLakeStore(FlowStoreInternal):
         if not entries:
             return 0
         task_ids = {e.task_identifier for e in entries}
-        existing_logs = self._get_logs(task_ids)
+        existing_logs = self._get_logs(task_ids, write=not dry_run)
         new_entries = [
             e
             for e in entries
@@ -479,7 +479,7 @@ class DeltaLakeStore(FlowStoreInternal):
     @override
     def search_for_logs(self, task_ids: set[str]) -> dict[str, StoreLogMatch]:
         results: dict[str, StoreLogMatch] = {}
-        indexed_logs = self._get_logs(set(task_ids))
+        indexed_logs = self._get_logs(set(task_ids), write=False)
         for task_id in task_ids:
             if task_id not in indexed_logs:
                 continue
@@ -517,10 +517,19 @@ class DeltaLakeStore(FlowStoreInternal):
         logs = {path for path in table["log_path"].to_pylist() if path is not None}
         return self._filter_logs(logs, filter)
 
-    def _get_logs(self, task_ids: set[str]) -> dict[str, set[str]]:
-        self._set_task_identifiers()
-
+    def _get_logs(self, task_ids: set[str], write: bool = True) -> dict[str, set[str]]:
+        if write:
+            self._set_task_identifiers()
         dt = self._open_table(LOGS)
+        computed = {} if write else self._compute_task_identifiers(dt)
+
+        result: dict[str, set[str]] = {}
+        for log_path, task_id in computed.items():
+            if task_id in task_ids:
+                result.setdefault(task_id, set()).add(log_path)
+
+        if _task_id_col() not in [f.name for f in dt.schema().fields]:
+            return result
         # deltalake 1.6 writes string columns as parquet `string_view`, and
         # pyarrow 24's Acero scanner has no comparison kernels for that type,
         # so every form of pushdown filter (isin, equal, cast.isin, deltalake's
@@ -534,13 +543,12 @@ class DeltaLakeStore(FlowStoreInternal):
         mask = pc.is_in(table[_task_id_col()], value_set=pa.array(list(task_ids)))
         table = table.filter(mask)
 
-        result: dict[str, set[str]] = {}
         for task_id, log_path in zip(
             table[_task_id_col()].to_pylist(),
             table["log_path"].to_pylist(),
             strict=True,
         ):
-            if task_id is None or log_path is None:
+            if task_id is None or log_path is None or log_path in computed:
                 continue
             if task_id not in result:
                 result[task_id] = set()
@@ -558,49 +566,18 @@ class DeltaLakeStore(FlowStoreInternal):
     def _set_task_identifiers(self) -> None:
         """Find logs with missing task_identifier and compute it from the log header."""
         dt = self._ensure_task_id_col()
-        table = dt.to_pyarrow_table()
-
-        # Find entries with empty or null task_identifier
-        task_ids = table[_task_id_col()].to_pylist()
-        log_paths = table["log_path"].to_pylist()
-
-        log_paths_to_update: list[str] = [
-            log_path
-            for log_path, task_id in zip(log_paths, task_ids, strict=True)
-            if not task_id and log_path is not None
-        ]
-
-        if not log_paths_to_update:
-            return
-
-        flow_print("\nUpdating store task identifiers")
-        logs_to_update: list[tuple[str, str]] = []
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            TextColumn("[progress.percentage]{task.completed}/{task.total}"),
-            console=console,
-            transient=True,
-        ) as progress:
-            progress_task = progress.add_task(
-                "Updating", total=len(log_paths_to_update)
-            )
-            for log_path in log_paths_to_update:
-                try:
-                    entry = _file_to_log_entry(log_path)
-                    logs_to_update.append((log_path, entry.task_identifier))
-                except Exception as e:
-                    logger.info(f"Failed to read log {path_str(log_path)}: {e}")
-                progress.advance(progress_task)
-
+        logs_to_update = {
+            path: task_id
+            for path, task_id in self._compute_task_identifiers(dt).items()
+            if task_id
+        }
         if not logs_to_update:
             return
 
-        # Update using merge
         update_table = pa.Table.from_pydict(
             {
-                "log_path": [log_path for log_path, _ in logs_to_update],
-                _task_id_col(): [task_id for _, task_id in logs_to_update],
+                "log_path": list(logs_to_update.keys()),
+                _task_id_col(): list(logs_to_update.values()),
             }
         )
 
@@ -610,3 +587,42 @@ class DeltaLakeStore(FlowStoreInternal):
             source_alias="source",
             target_alias="target",
         ).when_matched_update({_task_id_col(): f"source.{_task_id_col()}"}).execute()
+
+    def _compute_task_identifiers(self, dt: DeltaTable) -> dict[str, str | None]:
+        table = dt.to_pyarrow_table()
+        log_paths = table["log_path"].to_pylist()
+        task_ids = (
+            table[_task_id_col()].to_pylist()
+            if _task_id_col() in table.column_names
+            else [None] * len(log_paths)
+        )
+
+        log_paths_to_update: list[str] = [
+            log_path
+            for log_path, task_id in zip(log_paths, task_ids, strict=True)
+            if not task_id and log_path is not None
+        ]
+
+        if not log_paths_to_update:
+            return {}
+
+        flow_print("\nComputing store task identifiers")
+        logs_to_update: dict[str, str | None] = dict.fromkeys(log_paths_to_update)
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            TextColumn("[progress.percentage]{task.completed}/{task.total}"),
+            console=console,
+            transient=True,
+        ) as progress:
+            progress_task = progress.add_task(
+                "Computing", total=len(log_paths_to_update)
+            )
+            for log_path in log_paths_to_update:
+                try:
+                    entry = _file_to_log_entry(log_path)
+                    logs_to_update[log_path] = entry.task_identifier
+                except Exception as e:
+                    logger.info(f"Failed to read log {path_str(log_path)}: {e}")
+                progress.advance(progress_task)
+        return logs_to_update

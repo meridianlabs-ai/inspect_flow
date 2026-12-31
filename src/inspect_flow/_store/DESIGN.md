@@ -39,9 +39,9 @@ The task identifier is computed by Inspect AI and may change its format across v
 
 When the code needs to query by task identifier:
 1. It checks which column matches the current `TASK_IDENTIFIER_VERSION`.
-2. Rows with a missing value in that column are backfilled on demand by reading the log header and recomputing the identifier (`_set_task_identifiers`).
+2. Rows with a missing value in that column get their identifier recomputed from the log header. Operations that write to the store backfill the column (`_set_task_identifiers`). A lookup (`search_for_logs`) computes the missing identifiers in memory and writes nothing, so it works on a read-only store and with `store.write` off.
 
-This means old stores gradually gain new identifier columns as they're accessed, without requiring a migration step.
+This means old stores gradually gain new identifier columns as they're written, without requiring a migration step.
 
 ## Error Handling Philosophy
 

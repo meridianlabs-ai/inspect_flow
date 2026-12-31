@@ -1,14 +1,16 @@
 import json
+import re
 from pathlib import Path
 
 import pyarrow as pa
 import pytest
-from deltalake import write_deltalake
+from deltalake import DeltaTable, write_deltalake
 from inspect_ai._util.file import to_uri
 from inspect_flow._store.deltalake import (
     LOGS,
     TABLES,
     DeltaLakeStore,
+    LogEntry,
     LogRecord,
     TableDef,
     _check_table_description,
@@ -16,6 +18,7 @@ from inspect_flow._store.deltalake import (
     _file_to_log_entry,
     _task_id_col,
 )
+from rich.console import Console
 from semver import Version
 
 parent = str(Path.cwd() / "tests/test_logs")
@@ -25,6 +28,7 @@ dir1 = "file://" + dir1base
 dir2 = "file://" + dir2base
 log1_name = "2025-12-11T18-00-43+00-00_gpqa-diamond_NL3aygdanSgqAJfzoMFuH6.eval"
 log1_path = dir1 + "/" + log1_name
+log2_name = "2026-01-09T18-27-59+00-00_mmlu-0-shot_AaMwC64MK8EccYgfhUqy3n.eval"
 
 
 def test_version_maintained(tmp_path: Path) -> None:
@@ -97,9 +101,9 @@ def test_missing_task_identifier(tmp_path: Path) -> None:
 
 
 def test_task_identifier_version_bump(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recording_console: Console
 ) -> None:
-    """A store created at one task-identifier version is migrated on access by newer code."""
+    """Newer code finds logs in a store created at an older task-identifier version."""
     store_path = str(tmp_path)
 
     def set_version(version: int) -> str:
@@ -135,11 +139,22 @@ def test_task_identifier_version_bump(
     # Bump the task identifier version: newer code reads/writes the new column.
     new_col = set_version(2)
 
-    # Reading triggers on-demand migration: the new column is added and backfilled.
+    # A lookup computes the missing identifiers in memory and writes nothing, so a
+    # read-only store works and `--no-store-write` is honoured.
     store = DeltaLakeStore(store_path=store_path)
+    revision = store._open_table(LOGS).version()
     logs = store.search_for_logs({entry.task_identifier})
     assert logs[entry.task_identifier].log_file == log1_path
+    assert store._open_table(LOGS).version() == revision
 
+    # A dry-run import recognizes the logs already in the store and writes nothing.
+    recording_console.export_text()
+    store.import_log_path(dir1base, recursive=True, dry_run=True)
+    assert "Imported 0 new logs to store" in recording_console.export_text()
+    assert store._open_table(LOGS).version() == revision
+
+    # Appending new logs migrates: the new column is added and backfilled.
+    store.import_log_path(dir2base, recursive=True)
     migrated = store._open_table(LOGS).to_pyarrow_table()
     assert new_col in migrated.column_names
     migrated_ids = {
@@ -155,9 +170,7 @@ def test_task_identifier_version_bump(
     assert migrated_ids[log1_path][0] == entry.task_identifier
     assert migrated_ids[log1_path][1] == entry.task_identifier
 
-    # Appending new logs under the bumped version works against the legacy table.
-    store.import_log_path(dir2base, recursive=True)
-    log2_name = "2026-01-09T18-27-59+00-00_mmlu-0-shot_AaMwC64MK8EccYgfhUqy3n.eval"
+    # Logs appended under the bumped version are found.
     log2_path = dir2 + "/" + log2_name
     entry2 = _file_to_log_entry(log2_path)
     logs2 = store.search_for_logs({entry2.task_identifier})
@@ -219,3 +232,81 @@ class TestCheckTableDescription:
         # Opening with current (lower) code version should fail
         with pytest.raises(ValueError, match="upgrade required"):
             DeltaLakeStore(store_path=str(tmp_path))
+
+
+def test_read_only_reads_use_one_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recording_console: Console
+) -> None:
+    """Read-only lookups that race a concurrent remove and import see one revision."""
+    version = "inspect_flow._store.deltalake.TASK_IDENTIFIER_VERSION"
+    log2_file = dir2base + "/" + log2_name
+
+    # Two stores holding log1 under an older identifier version.
+    monkeypatch.setattr(version, 1)
+    stores = [str(tmp_path / name) for name in ("lookup", "import")]
+    for store_path in stores:
+        DeltaLakeStore(store_path=store_path, create=True).import_log_path(log1_path)
+    monkeypatch.setattr(version, 2)
+
+    # After the first read, another process replaces log1 with log2.
+    compute = DeltaLakeStore._compute_task_identifiers
+
+    def race(store_path: str) -> None:
+        def racing(self: DeltaLakeStore, dt: DeltaTable) -> dict[str, str | None]:
+            result = compute(self, dt)
+            monkeypatch.setattr(DeltaLakeStore, "_compute_task_identifiers", compute)
+            other = DeltaLakeStore(store_path=store_path)
+            other.remove_log_prefix(log1_path)
+            other.import_log_path(log2_file)
+            return result
+
+        monkeypatch.setattr(DeltaLakeStore, "_compute_task_identifiers", racing)
+
+    id1 = _file_to_log_entry(log1_path).task_identifier
+    id2 = _file_to_log_entry(log2_file).task_identifier
+
+    race(stores[0])
+    logs = DeltaLakeStore(store_path=stores[0]).search_for_logs({id1, id2})
+    assert set(logs) == {id1}
+
+    race(stores[1])
+    DeltaLakeStore(store_path=stores[1]).import_log_path(
+        [log1_path, log2_file], dry_run=True
+    )
+    # The last import report is the dry run's; the racing import prints before it.
+    reports = re.findall(r"Imported (\d+) new log", recording_console.export_text())
+    assert reports[-1] == "1"
+
+
+def test_read_only_lookup_ignores_stale_identifier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A path with a row lacking the identifier is matched only by its file's identifier."""
+    store = DeltaLakeStore(store_path=str(tmp_path), create=True)
+    log2_file = dir2base + "/" + log2_name
+    id1 = _file_to_log_entry(log1_path).task_identifier
+    id2 = _file_to_log_entry(log2_file).task_identifier
+
+    # Newer code imported log2 at log1's path; older code then overwrote the file
+    # with log1 and added a row without the current identifier.
+    stale = LogRecord(log_path=log1_path, task_identifier=id2).to_dict()
+    missing = LogRecord(log_path=log1_path, task_identifier="").to_dict()
+    missing[_task_id_col()] = None
+    write_deltalake(
+        store._table_path(LOGS),
+        pa.Table.from_pylist([stale, missing], schema=LogRecord.to_schema()),
+        mode="append",
+    )
+    revision = store._open_table(LOGS).version()
+
+    assert store.search_for_logs({id2}) == {}
+    assert set(store.search_for_logs({id1, id2})) == {id1}
+    assert store._open_table(LOGS).version() == revision
+
+    # The stale identifier is not matched when the file's header cannot be read.
+    def unreadable(log_file: str) -> LogEntry:
+        raise OSError(f"cannot read {log_file}")
+
+    monkeypatch.setattr("inspect_flow._store.deltalake._file_to_log_entry", unreadable)
+    assert store.search_for_logs({id2}) == {}
+    assert store._open_table(LOGS).version() == revision
