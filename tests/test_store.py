@@ -2,7 +2,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
+import pytest
 from botocore.client import BaseClient
+from deltalake.exceptions import DeltaError
 from inspect_ai._eval.evalset import task_identifier
 from inspect_ai.log import (
     ProvenanceData,
@@ -66,6 +68,39 @@ def test_533_store_s3_path_trailing_slash(mock_s3: BaseClient) -> None:
     assert store
     assert isinstance(store, DeltaLakeStore)
     assert store._store_path == "s3://bucket/store/flow_store"
+
+
+@patch(
+    "inspect_flow._store.deltalake.DeltaTable",
+    side_effect=DeltaError(
+        "Kernel error: File not found: store/flow_store/_table_logs/_delta_log/"
+    ),
+)
+def test_store_s3_new_bucket(mock_table: MagicMock, mock_s3: BaseClient) -> None:
+    # deltalake 1.8 raises this DeltaError when the bucket does not exist
+    store = store_factory(
+        FlowSpec(store="s3://new-bucket/store"), base_dir=".", create=True
+    )
+    assert store
+    assert mock_s3.list_objects_v2(
+        Bucket="new-bucket", Prefix="store/flow_store/_table_logs/_delta_log/"
+    )["KeyCount"]
+
+
+@patch(
+    "inspect_flow._store.deltalake.DeltaTable",
+    side_effect=DeltaError(
+        "Kernel error: File not found: store/flow_store/_table_logs/_delta_log/00000000000000000001.json"
+    ),
+)
+def test_store_s3_log_file_not_found(
+    mock_table: MagicMock, mock_s3: BaseClient
+) -> None:
+    with pytest.raises(DeltaError):
+        store_factory(
+            FlowSpec(store="s3://test-bucket/store"), base_dir=".", create=True
+        )
+    assert "Contents" not in mock_s3.list_objects_v2(Bucket="test-bucket")
 
 
 def _log_info(name: str) -> EvalLogInfo:

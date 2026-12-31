@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -11,7 +12,7 @@ from urllib.parse import urlparse
 import pyarrow as pa
 import pyarrow.compute as pc
 from deltalake import DeltaTable, Field, write_deltalake
-from deltalake.exceptions import TableNotFoundError
+from deltalake.exceptions import DeltaError, TableNotFoundError
 from deltalake.schema import PrimitiveType
 from inspect_ai._eval.evalset import (
     TASK_IDENTIFIER_VERSION,
@@ -295,6 +296,13 @@ class DeltaLakeStore(FlowStoreInternal):
             return DeltaTable(table_path, storage_options=self._storage_options)
         except (TableNotFoundError, OSError):
             return None
+        except DeltaError as e:
+            # deltalake >= 1.8 raises this when listing the log gets a 404, which S3 returns only for a missing bucket
+            if self._fs.is_s3() and re.fullmatch(
+                r"Kernel error: File not found: .*/_delta_log/", str(e)
+            ):
+                return None
+            raise
 
     def _init_table(self, table: TableDef, create: bool) -> bool:
         table_path = self._table_path(table.name)

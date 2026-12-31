@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from botocore.client import BaseClient
+from deltalake.exceptions import DeltaError
 from inspect_flow._store import deltalake
 from inspect_flow.api import FlowStore, store_get
 
@@ -125,6 +126,32 @@ def test_local_log_remote_store(mock_s3: BaseClient) -> None:
     assert len(store.get_logs()) == 0
     store.import_log_path(dir1)
     assert len(store.get_logs()) == 2
+
+
+def test_store_reopen_encoded_uri(tmp_path: Path) -> None:
+    store_dir = tmp_path / "team store"
+    store_get(str(store_dir)).import_log_path(dir1)
+    assert len(store_get(store_dir.as_uri(), create=False).get_logs()) == 2
+
+
+def test_store_reopen_encoded_uri_damaged(tmp_path: Path) -> None:
+    store_dir = tmp_path / "team store"
+    store_get(str(store_dir)).import_log_path(dir1)
+    log_dir = store_dir / "flow_store" / "_table_logs" / "_delta_log"
+    max(log_dir.glob("*.json")).write_text("{")
+    with pytest.raises(DeltaError):
+        store_get(store_dir.as_uri(), create=False)
+
+
+def test_store_s3_damaged(mock_s3: BaseClient) -> None:
+    store_get("s3://test-bucket/store").import_log_path(dir1)
+    mock_s3.put_object(
+        Bucket="test-bucket",
+        Key="store/flow_store/_table_logs/_delta_log/00000000000000000001.json",
+        Body=b"{",
+    )
+    with pytest.raises(DeltaError):
+        store_get("s3://test-bucket/store", create=False)
 
 
 def test_refresh_removes(tmp_path: Path) -> None:
