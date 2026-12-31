@@ -297,9 +297,20 @@ class DeltaLakeStore(FlowStoreInternal):
             return None
         except DeltaError:
             # deltalake >= 1.8 raises a plain DeltaError, not TableNotFoundError, for a missing bucket
-            if self._fs.exists(table_path):
-                raise
-            return None
+            if self._fs.is_s3() and self._bucket_missing():
+                return None
+            raise
+
+    def _bucket_missing(self) -> bool:
+        bucket, _, _ = self._fs.fs.split_path(self._store_path)
+        try:
+            self._fs.fs.info(bucket)
+            return False
+        except FileNotFoundError:
+            return True
+        except Exception:
+            # a bucket we cannot check (403, no credentials) is not a missing one
+            return False
 
     def _init_table(self, table: TableDef, create: bool) -> bool:
         table_path = self._table_path(table.name)

@@ -4,9 +4,11 @@ import shutil
 from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from botocore.client import BaseClient
+from deltalake.exceptions import DeltaError
 from inspect_flow._store import deltalake
 from inspect_flow.api import FlowStore, store_get
 from s3fs import S3FileSystem
@@ -136,6 +138,15 @@ def test_store_reopen_encoded_uri(tmp_path: Path) -> None:
     assert len(store_get(store_dir.as_uri(), create=False).get_logs()) == 2
 
 
+def test_store_reopen_encoded_uri_damaged(tmp_path: Path) -> None:
+    store_dir = tmp_path / "team store"
+    store_get(str(store_dir)).import_log_path(dir1)
+    log_dir = store_dir / "flow_store" / "_table_logs" / "_delta_log"
+    max(log_dir.glob("*.json")).write_text("{")
+    with pytest.raises(DeltaError):
+        store_get(store_dir.as_uri(), create=False)
+
+
 @pytest.fixture
 def public_s3_store(
     mock_s3: BaseClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -175,6 +186,13 @@ def public_s3_store(
 
 def test_store_reopen_s3_unsigned(public_s3_store: str) -> None:
     assert len(store_get(public_s3_store, create=False).get_logs()) == 2
+
+
+def test_store_s3_delta_error_unchecked_bucket(public_s3_store: str) -> None:
+    error = DeltaError("Kernel error: File not found")
+    with patch.object(deltalake, "DeltaTable", side_effect=error):
+        with pytest.raises(DeltaError):
+            store_get(public_s3_store, create=False)
 
 
 def test_refresh_removes(tmp_path: Path) -> None:
