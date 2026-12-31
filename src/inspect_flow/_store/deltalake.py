@@ -291,6 +291,9 @@ class DeltaLakeStore(FlowStoreInternal):
         )
 
     def _get_table(self, table_path: str) -> DeltaTable | None:
+        # deltalake >= 1.8 raises a plain DeltaError, not TableNotFoundError, for a missing bucket
+        if not self._fs.exists(table_path):
+            return None
         try:
             return DeltaTable(table_path, storage_options=self._storage_options)
         except (TableNotFoundError, OSError):
