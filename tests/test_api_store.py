@@ -1,5 +1,7 @@
+import json
 import os
 import shutil
+from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,6 +9,7 @@ import pytest
 from botocore.client import BaseClient
 from inspect_flow._store import deltalake
 from inspect_flow.api import FlowStore, store_get
+from s3fs import S3FileSystem
 
 parent = str(Path.cwd() / "tests/test_logs")
 dir1base = str(Path.cwd() / "tests/test_logs/logs1")
@@ -125,6 +128,53 @@ def test_local_log_remote_store(mock_s3: BaseClient) -> None:
     assert len(store.get_logs()) == 0
     store.import_log_path(dir1)
     assert len(store.get_logs()) == 2
+
+
+def test_store_reopen_encoded_uri(tmp_path: Path) -> None:
+    store_dir = tmp_path / "team store"
+    store_get(str(store_dir)).import_log_path(dir1)
+    assert len(store_get(store_dir.as_uri(), create=False).get_logs()) == 2
+
+
+@pytest.fixture
+def public_s3_store(
+    mock_s3: BaseClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Generator[str, None, None]:
+    store = "s3://test-bucket/store"
+    store_get(store).import_log_path(dir1)
+    mock_s3.put_bucket_policy(
+        Bucket="test-bucket",
+        Policy=json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": "*",
+                        "Action": ["s3:GetObject", "s3:ListBucket"],
+                        "Resource": [
+                            "arn:aws:s3:::test-bucket/*",
+                            "arn:aws:s3:::test-bucket",
+                        ],
+                    }
+                ],
+            }
+        ),
+    )
+    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("AWS_SKIP_SIGNATURE", "true")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "missing"))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "missing"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    # s3fs caches clients, and a cached client would keep the old credentials
+    S3FileSystem.clear_instance_cache()
+    yield store
+    S3FileSystem.clear_instance_cache()
+
+
+def test_store_reopen_s3_unsigned(public_s3_store: str) -> None:
+    assert len(store_get(public_s3_store, create=False).get_logs()) == 2
 
 
 def test_refresh_removes(tmp_path: Path) -> None:

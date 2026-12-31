@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import pyarrow as pa
 import pyarrow.compute as pc
 from deltalake import DeltaTable, Field, write_deltalake
-from deltalake.exceptions import TableNotFoundError
+from deltalake.exceptions import DeltaError, TableNotFoundError
 from deltalake.schema import PrimitiveType
 from inspect_ai._eval.evalset import (
     TASK_IDENTIFIER_VERSION,
@@ -291,12 +291,14 @@ class DeltaLakeStore(FlowStoreInternal):
         )
 
     def _get_table(self, table_path: str) -> DeltaTable | None:
-        # deltalake >= 1.8 raises a plain DeltaError, not TableNotFoundError, for a missing bucket
-        if not self._fs.exists(table_path):
-            return None
         try:
             return DeltaTable(table_path, storage_options=self._storage_options)
         except (TableNotFoundError, OSError):
+            return None
+        except DeltaError:
+            # deltalake >= 1.8 raises a plain DeltaError, not TableNotFoundError, for a missing bucket
+            if self._fs.exists(table_path):
+                raise
             return None
 
     def _init_table(self, table: TableDef, create: bool) -> bool:
