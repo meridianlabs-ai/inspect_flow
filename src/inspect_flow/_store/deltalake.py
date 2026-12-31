@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -8,10 +9,8 @@ from pathlib import Path
 from typing import Any, NamedTuple, Sequence
 from urllib.parse import urlparse
 
-import boto3
 import pyarrow as pa
 import pyarrow.compute as pc
-from botocore.exceptions import ClientError
 from deltalake import DeltaTable, Field, write_deltalake
 from deltalake.exceptions import DeltaError, TableNotFoundError
 from deltalake.schema import PrimitiveType
@@ -64,6 +63,8 @@ def _escape_sql_string(s: str) -> str:
 def _get_bucket_region(bucket_name: str) -> str | None:
     """Get the region for an S3 bucket using the AWS API."""
     try:
+        import boto3
+
         s3_client = boto3.client("s3")
         response = s3_client.get_bucket_location(Bucket=bucket_name)
         # LocationConstraint is None for us-east-1
@@ -295,22 +296,13 @@ class DeltaLakeStore(FlowStoreInternal):
             return DeltaTable(table_path, storage_options=self._storage_options)
         except (TableNotFoundError, OSError):
             return None
-        except DeltaError:
-            # deltalake >= 1.8 raises a plain DeltaError, not TableNotFoundError, for a missing bucket
-            if self._fs.is_s3() and self._bucket_missing():
+        except DeltaError as e:
+            # deltalake >= 1.8 raises this when listing the log gets a 404, which S3 returns only for a missing bucket
+            if self._fs.is_s3() and re.fullmatch(
+                r"Kernel error: File not found: .*/_delta_log/", str(e)
+            ):
                 return None
             raise
-
-    def _bucket_missing(self) -> bool:
-        bucket, _, _ = self._fs.fs.split_path(self._store_path)
-        try:
-            boto3.client("s3").head_bucket(Bucket=bucket)
-            return False
-        except ClientError as e:
-            return e.response["ResponseMetadata"]["HTTPStatusCode"] == 404
-        except Exception:
-            # a bucket we cannot check (no credentials, local failure) is not a missing one
-            return False
 
     def _init_table(self, table: TableDef, create: bool) -> bool:
         table_path = self._table_path(table.name)
