@@ -64,8 +64,6 @@ def _escape_sql_string(s: str) -> str:
 def _get_bucket_region(bucket_name: str) -> str | None:
     """Get the region for an S3 bucket using the AWS API."""
     try:
-        import boto3
-
         s3_client = boto3.client("s3")
         response = s3_client.get_bucket_location(Bucket=bucket_name)
         # LocationConstraint is None for us-east-1
@@ -305,9 +303,8 @@ class DeltaLakeStore(FlowStoreInternal):
 
     def _bucket_missing(self) -> bool:
         bucket, _, _ = self._fs.fs.split_path(self._store_path)
-        endpoint = (self._storage_options or {}).get("AWS_ENDPOINT_URL")
         try:
-            boto3.client("s3", endpoint_url=endpoint).head_bucket(Bucket=bucket)
+            boto3.client("s3").head_bucket(Bucket=bucket)
             return False
         except ClientError as e:
             return e.response["ResponseMetadata"]["HTTPStatusCode"] == 404
